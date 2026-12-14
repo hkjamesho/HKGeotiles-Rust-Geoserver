@@ -1,0 +1,43 @@
+[server]
+host = "127.0.0.1"
+port = 3000
+trust_proxy = 0
+# public_url = "https://tiles.example.org"
+hsts = false
+
+[storage]
+mbtiles_dir = "private/mbtiles"
+geojson_dir = "private/geotiff/static"
+# chunks_dir = "private/mbtiles/chunks"
+db_path = "private/hkgeotiles.db"
+
+[auth]
+# Set with `hkgeotiles-server set-admin-password` (stored in the database),
+# or provide a bcrypt hash through ADMIN_PASSWORD_HASH.
+session_ttl_secs = 43200
+
+[quota]
+hourly_limit_bytes = 536870912
+daily_limit_bytes = 10737418240
+per_minute_limit = 60
+wfs_hourly_limit_bytes = 524288000
+wfs_daily_limit_bytes = 2147483648
+wfs_per_minute_limit = 30
+
+[rollup]
+interval_secs = 3600
+first_run_secs = 90
+log_retention_days = 90
+
+[upload]
+chunk_size_bytes = 5242880
+max_single_upload_bytes = 536870912
+max_total_chunks = 40000
+
+[ogc]
+service_title = "HK GeoTiles"
+service_abstract = "Hong Kong map tiles and vector features"
+namespace_prefix = "hkgeotiles"
+namespace_uri = "urn:hkgeotiles"
+# 0 means no additional feature cap.
+wfs_max_features = 0

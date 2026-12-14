@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>HK GeoTiles Admin</title>
+  <link rel="icon" href="/admin/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/admin/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/admin/">HK GeoTiles <span>Admin</span></a>
+    <div id="session-actions" hidden><span id="session-state"></span><button id="logout" class="button secondary">Sign out</button></div>
+  </header>
+  <main>
+    <section id="login-view" class="login-card" hidden>
+      <h1>Administrator sign in</h1>
+      <p>Use the server administrator password to start a session.</p>
+      <form id="login-form">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="button" type="submit">Sign in</button>
+      </form>
+      <p id="login-error" class="error" role="alert"></p>
+    </section>
+
+    <section id="app-view" hidden>
+      <nav class="tabs" aria-label="Admin sections">
+        <button class="tab active" data-panel="overview">Overview</button>
+        <button class="tab" data-panel="datasets">Datasets</button>
+        <button class="tab" data-panel="mbtiles">MBTiles</button>
+        <button class="tab" data-panel="wfs">WFS</button>
+        <button class="tab" data-panel="csdi">CSDI</button>
+        <button class="tab" data-panel="quota">Quotas</button>
+        <button class="tab" data-panel="ua">UA incidents</button>
+      </nav>
+      <p id="notice" role="status" aria-live="polite"></p>
+      <section id="panel-overview" class="panel">
+        <div class="panel-heading"><div><h1>Overview</h1><p>Server status and catalogue summary.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <pre id="overview-data" class="json-view">Loading…</pre>
+        <h2>Live user-agent events</h2>
+        <pre id="live-events" class="event-stream" aria-live="polite"></pre>
+      </section>
+      <section id="panel-datasets" class="panel" hidden>
+        <div class="panel-heading"><div><h1>Datasets</h1><p>Review and edit the public dataset catalogue.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Source</th><th>Status</th><th>Hidden</th><th>Featured</th></tr></thead><tbody id="datasets-table"></tbody></table></div>
+      </section>
+      <section id="panel-mbtiles" class="panel" hidden>
+        <div class="panel-heading"><div><h1>MBTiles</h1><p>Manage stored segments and upload archives.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <div class="toolbar"><button id="show-orphans" class="button secondary">Show orphan files</button><button id="disk-usage" class="button secondary">Disk usage</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Dataset</th><th>Segments</th><th>Disk size</th><th>Zooms</th><th>Actions</th></tr></thead><tbody id="mbtiles-table"></tbody></table></div>
+        <form id="upload-form" class="card upload-form">
+          <h2>Upload MBTiles in chunks</h2>
+          <div class="form-grid">
+            <label>File<input id="upload-file" type="file" accept=".mbtiles" required></label>
+            <label>Dataset ID<input id="dataset-id" required pattern="[A-Za-z0-9_.-]+" maxlength="128"></label>
+            <label>Target filename<input id="upload-filename" required pattern="[A-Za-z0-9_. -]+\.mbtiles"></label>
+            <label>Zoom minimum<input id="zoom-min" type="number" min="0" max="30"></label>
+            <label>Zoom maximum<input id="zoom-max" type="number" min="0" max="30"></label>
+          </div>
+          <button class="button" type="submit">Upload and assemble</button>
+          <progress id="upload-progress" max="100" value="0" hidden></progress>
+          <span id="upload-status"></span>
+        </form>
+        <pre id="mbtiles-output" class="json-view" hidden></pre>
+      </section>
+      <section id="panel-wfs" class="panel" hidden>
+        <div class="panel-heading"><div><h1>WFS layers</h1><p>Published GeoJSON feature layers.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Type name</th><th>Title</th><th>Features</th><th>Requests</th><th>Active</th><th></th></tr></thead><tbody id="wfs-table"></tbody></table></div>
+        <form id="wfs-upload" class="card upload-form">
+          <h2>Publish GeoJSON</h2>
+          <div class="form-grid">
+            <label>GeoJSON file<input type="file" name="file" accept=".geojson,.json" required></label>
+            <label>Type name<input name="typeName" required maxlength="64"></label>
+            <label>English title<input name="titleEn" required></label>
+            <label>Chinese title<input name="titleZh"></label>
+            <label>Category<input name="category" value="general"></label>
+          </div>
+          <button class="button" type="submit">Upload layer</button>
+        </form>
+      </section>
+      <section id="panel-csdi" class="panel" hidden>
+        <div class="panel-heading"><div><h1>CSDI catalogue</h1><p>External spatial data service entries.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Department</th><th>Title</th><th>Type</th><th>Active</th><th></th></tr></thead><tbody id="csdi-table"></tbody></table></div>
+        <form id="catalogue-import" class="card">
+          <h2>Import catalogue JSON</h2>
+          <label>JSON file<input id="catalogue-file" type="file" accept="application/json,.json" required></label>
+          <button class="button" type="submit">Import</button>
+        </form>
+      </section>
+      <section id="panel-quota" class="panel" hidden>
+        <div class="panel-heading"><div><h1>IP quotas</h1><p>Bandwidth limits and active bans.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <div class="quota-grid">
+          <form id="tile-quota" class="card"><h2>Tile quota</h2><label>Hourly bytes<input name="hourlyLimitBytes" type="number" min="0"></label><label>Daily bytes<input name="dailyLimitBytes" type="number" min="0"></label><label>Requests/minute<input name="perMinuteLimit" type="number" min="0"></label><button class="button">Save tile quota</button></form>
+          <form id="wfs-quota" class="card"><h2>WFS quota</h2><label>Hourly bytes<input name="hourlyLimitBytes" type="number" min="0"></label><label>Daily bytes<input name="dailyLimitBytes" type="number" min="0"></label><label>Requests/minute<input name="perMinuteLimit" type="number" min="0"></label><button class="button">Save WFS quota</button></form>
+        </div>
+        <h2>Tile bans and current usage</h2><pre id="tile-bans" class="json-view"></pre>
+        <h2>WFS bans</h2><pre id="wfs-bans" class="json-view"></pre>
+      </section>
+      <section id="panel-ua" class="panel" hidden>
+        <div class="panel-heading"><div><h1>User-agent blocking</h1><p>Review incidents and manage blocking rules.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <label class="toggle"><input id="ua-toggle" type="checkbox"> Enable user-agent blocking</label>
+        <form id="ua-add" class="toolbar"><input name="pattern" placeholder="User-agent pattern" required><input name="note" placeholder="Note"><button class="button">Add pattern</button></form>
+        <pre id="ua-blocks" class="json-view"></pre>
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>IP</th><th>User agent</th><th>Path</th><th>Status</th><th></th></tr></thead><tbody id="incidents-table"></tbody></table></div>
+      </section>
+    </section>
+  </main>
+  <script src="/admin/app.js" defer></script>
+</body>
+</html>

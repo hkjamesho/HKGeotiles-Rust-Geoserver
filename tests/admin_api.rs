@@ -1,0 +1,324 @@
+use std::path::PathBuf;
+
+use axum::{
+    body::{Body, to_bytes},
+    http::{Request, StatusCode},
+};
+use hkgeotiles_server::{Config, app, state::AppState};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+async fn setup() -> (
+    TempDir,
+    axum::Router,
+    AppState,
+    hkgeotiles_server::Background,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.storage.mbtiles_dir = temp.path().join("mbtiles");
+    config.storage.geojson_dir = temp.path().join("geojson");
+    config.storage.db_path = temp.path().join("server.db");
+    config.storage.chunks_dir = Some(temp.path().join("chunks"));
+    config.auth.admin_password_hash = Some(bcrypt::hash("test-password-123", 4).unwrap());
+    let (state, background) = AppState::build(config).unwrap();
+    let app = app(state.clone());
+    (temp, app, state, background)
+}
+
+async fn call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    password: Option<&str>,
+    body: Body,
+    content_type: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("user-agent", "Mozilla/5.0 AdminApiTest");
+    if let Some(password) = password {
+        builder = builder.header("authorization", format!("Bearer {password}"));
+    }
+    if let Some(content_type) = content_type {
+        builder = builder.header("content-type", content_type);
+    }
+    let response = app
+        .clone()
+        .oneshot(builder.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let value = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| json!({"body": String::from_utf8_lossy(&bytes)}));
+    (status, value)
+}
+
+#[tokio::test]
+async fn admin_auth_and_dataset_crud() {
+    let (_temp, app, state, background) = setup().await;
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/admin/datasets",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, data) = call(
+        &app,
+        "POST",
+        "/api/admin/datasets",
+        Some("test-password-123"),
+        Body::from(
+            json!({
+                "id": "test-map",
+                "nameEn": "Test map",
+                "nameZh": "測試地圖",
+                "categoryId": "test",
+                "category": "Test",
+                "description": "",
+                "resolution": "1m",
+                "updated": "2026-01-01",
+                "format": "png",
+                "sizeGb": "0",
+                "tileCount": "0",
+                "crs": "EPSG:3857",
+                "license": "open"
+            })
+            .to_string(),
+        ),
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["dataset"]["id"], "test-map");
+
+    let (status, data) = call(
+        &app,
+        "GET",
+        "/api/admin/datasets",
+        Some("test-password-123"),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data.as_array().unwrap().len(), 1);
+
+    let (status, _) = call(
+        &app,
+        "DELETE",
+        "/api/admin/datasets?id=test-map",
+        Some("test-password-123"),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    background.shutdown(&state).await;
+}
+
+#[tokio::test]
+async fn chunked_mbtiles_upload_is_validated_and_registered() {
+    let (temp, app, state, background) = setup().await;
+    let source = temp.path().join("source.mbtiles");
+    {
+        let conn = Connection::open(&source).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE metadata (name TEXT, value TEXT);
+             CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);
+             INSERT INTO metadata (name, value) VALUES ('format', 'png');
+             INSERT INTO tiles VALUES (0, 0, 0, X'89504E470D0A1A0A');",
+        )
+        .unwrap();
+    }
+    let archive = std::fs::read(source).unwrap();
+    let (status, response) = call(
+        &app,
+        "POST",
+        "/api/admin/mbtiles/upload-chunk?uploadId=up-001&chunkIndex=0&totalChunks=1",
+        Some("test-password-123"),
+        Body::from(archive),
+        Some("application/octet-stream"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+
+    let (status, response) = call(
+        &app,
+        "POST",
+        "/api/admin/mbtiles/upload-assemble",
+        Some("test-password-123"),
+        Body::from(
+            json!({
+                "uploadId": "up-001",
+                "filename": "test-map.mbtiles",
+                "datasetId": "test-map",
+                "zoomMin": 0,
+                "zoomMax": 0
+            })
+            .to_string(),
+        ),
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["filename"], "test-map.mbtiles");
+    assert_eq!(response["tileCount"], 1);
+    assert!(
+        PathBuf::from(&state.config.storage.mbtiles_dir)
+            .join("test-map.mbtiles")
+            .is_file()
+    );
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE datasets SET wmts_enabled = 1 WHERE id = 'test-map'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/admin/mbtiles",
+        Some("test-password-123"),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response[0]["segments"][0]["filename"], "test-map.mbtiles");
+
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/tiles/dataset/test-map/0/0/0",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/wmts/test-map/0/0/0.png",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    background.shutdown(&state).await;
+}
+
+#[tokio::test]
+async fn ogc_capabilities_and_embedded_admin_are_served() {
+    let (_temp, app, state, background) = setup().await;
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/wmts?SERVICE=WMTS&REQUEST=GetCapabilities",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        response["body"]
+            .as_str()
+            .unwrap()
+            .contains("version=\"1.0.0\"")
+    );
+
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/wfs?SERVICE=WFS&REQUEST=GetCapabilities",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        response["body"]
+            .as_str()
+            .unwrap()
+            .contains("WFS_Capabilities")
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/")
+                .header("user-agent", "Mozilla/5.0 AdminApiTest")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&html).contains("/admin/app.js"));
+    background.shutdown(&state).await;
+}
+
+#[tokio::test]
+async fn wfs_bbox_filter_and_paged_feature_id_return_valid_statuses() {
+    let (_temp, app, state, background) = setup().await;
+    let filename = "points.geojson";
+    let geojson = br#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Harbour"},"geometry":{"type":"Point","coordinates":[114.1,22.3]}}]}"#;
+    std::fs::write(state.config.storage.geojson_dir.join(filename), geojson).unwrap();
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO wfs_layers
+                 (id, type_name, title_en, title_zh, abstract, filename, original_name,
+                  file_size, feature_count, geometry_type)
+                 VALUES ('poi-id', 'poi', 'Points', '', '', ?1, 'points.geojson', ?2, 1, 'Point')",
+                rusqlite::params![filename, geojson.len() as i64],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/wfs?SERVICE=WFS&REQUEST=GetFeature&typeNames=poi&outputFormat=application%2Fjson&BBOX=113.9%2C22.2%2C114.2%2C22.4",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["features"][0]["properties"]["name"], "Harbour");
+
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/wfs?SERVICE=WFS&REQUEST=GetFeature&STOREDQUERY_ID=urn%3Aogc%3Adef%3Aquery%3AOGC-WFS%3A%3AGetFeatureById&ID=poi.0&STARTINDEX=1&OUTPUTFORMAT=application%2Fjson",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    background.shutdown(&state).await;
+}

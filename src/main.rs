@@ -1,48 +1,109 @@
-use std::env;
+use std::{path::PathBuf, process::ExitCode};
 
-use axum::{Router, extract::Path, http::StatusCode, response::IntoResponse, routing::get};
-
-async fn health() -> &'static str {
-    "OK"
-}
-
-async fn tile(Path((z, x, y)): Path<(u32, u32, u32)>) -> impl IntoResponse {
-    if z > 30 {
-        return (StatusCode::BAD_REQUEST, "zoom level must be 30 or less").into_response();
-    }
-
-    let max = 1_u32.checked_shl(z).unwrap_or(u32::MAX);
-    if x >= max || y >= max {
-        return (
-            StatusCode::BAD_REQUEST,
-            "tile coordinates are outside the tile grid",
-        )
-            .into_response();
-    }
-
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        "tile rendering is not implemented yet",
-    )
-        .into_response()
-}
+use hkgeotiles_server::{
+    Config,
+    auth::{MIN_PASSWORD_LEN, hash_password},
+    db::{self, Db},
+    state::SETTING_PASSWORD_HASH,
+};
 
 #[tokio::main]
-async fn main() {
-    let port = env::var("PORT")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(8080);
-    let address = format!("0.0.0.0:{port}");
+async fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_target(false)
+        .init();
 
-    let app = Router::new()
-        .route("/health", get(health))
-        .route("/tiles/{z}/{x}/{y}", get(tile));
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
-    let listener = tokio::net::TcpListener::bind(&address)
-        .await
-        .expect("failed to bind server");
+async fn run() -> Result<(), String> {
+    let mut args = std::env::args().skip(1);
+    let mut config_path = None;
+    let mut command = None;
+    while let Some(arg) = args.next() {
+        if arg == "--config" {
+            config_path = Some(PathBuf::from(
+                args.next().ok_or("--config requires a path")?,
+            ));
+        } else if arg.starts_with('-') {
+            return Err(format!("unknown option: {arg}"));
+        } else if command.replace(arg).is_some() {
+            return Err("only one command may be specified".to_owned());
+        }
+    }
+    let config = Config::load(config_path.as_ref())?;
+    match command.as_deref().unwrap_or("serve") {
+        "serve" => hkgeotiles_server::serve(config, shutdown_signal())
+            .await
+            .map_err(|e| format!("server failed: {e}")),
+        "hash-password" => {
+            let password = prompt_password()?;
+            let hash = tokio::task::spawn_blocking(move || hash_password(&password))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            println!("{hash}");
+            Ok(())
+        }
+        "set-admin-password" => {
+            let password = prompt_password()?;
+            let hash = tokio::task::spawn_blocking(move || hash_password(&password))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            let db = Db::open(&config.storage.db_path).map_err(|e| e.to_string())?;
+            db.with_conn(|conn| db::set_setting(conn, SETTING_PASSWORD_HASH, &hash))
+                .map_err(|e| e.to_string())?;
+            println!(
+                "Admin password stored in {}",
+                config.storage.db_path.display()
+            );
+            Ok(())
+        }
+        "migrate" => {
+            let db = Db::open(&config.storage.db_path).map_err(|e| e.to_string())?;
+            let version = db.with_conn(db::migrate).map_err(|e| e.to_string())?;
+            println!("Database schema is at version {version}");
+            Ok(())
+        }
+        other => Err(format!(
+            "unknown command `{other}`; expected serve, hash-password, set-admin-password, or migrate"
+        )),
+    }
+}
 
-    println!("HKGeotiles listening on http://{address}");
-    axum::serve(listener, app).await.expect("server failed");
+fn prompt_password() -> Result<String, String> {
+    let password = rpassword::prompt_password("Admin password: ").map_err(|e| e.to_string())?;
+    if password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(format!(
+            "password must be at least {MIN_PASSWORD_LEN} characters"
+        ));
+    }
+    Ok(password)
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = terminate.recv() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
