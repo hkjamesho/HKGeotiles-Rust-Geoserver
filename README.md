@@ -1,16 +1,128 @@
-# HKGeotiles-Rust-Geoserver
+# HK GeoTiles Rust Geoserver
 
-A Rust-based geospatial tile server for Hong Kong geodata.
+Standalone Axum server for MBTiles, OGC WMTS 1.0 and WFS 2.0, with a SQLite
+catalogue and an embedded administrator interface. The server stores its
+application database, uploaded MBTiles and WFS GeoJSON in configurable local
+directories; it does not require MySQL or Node.js.
 
-## Run
+## Build and run
 
 ```sh
-cargo run
+cargo build --release
+./target/release/hkgeotiles-server --config config.toml serve
 ```
 
-The server listens on `0.0.0.0:8080` by default. Set `PORT` to use a different port.
+The default command is `serve`, so `hkgeotiles-server` also starts the server.
+The default listener is `0.0.0.0:3000`. Copy
+[`config.example.toml`](config.example.toml) to `config.toml` and set storage
+paths and network options for the host. `HOST`, `PORT`, `TRUST_PROXY`,
+`PUBLIC_URL`, `MBTILES_DIR`, `GEOJSON_DIR`, `CHUNKS_DIR`, `DB_PATH`, and
+`ADMIN_PASSWORD_HASH` environment variables override the matching settings.
+SQLite migrations run at startup.
 
-## Endpoints
+Set the administrator password interactively before exposing the service:
 
-- `GET /health` - returns `OK`
-- `GET /tiles/{z}/{x}/{y}` - validates XYZ tile coordinates and currently returns `501 Not Implemented`
+```sh
+./target/release/hkgeotiles-server --config config.toml set-admin-password
+```
+
+The password is bcrypt-hashed and stored in the application database. The
+`hash-password` command prints a bcrypt hash for use in a protected config
+management system; `migrate` applies pending schema migrations. Passwords must
+be at least 10 characters. `RUST_LOG` controls tracing output.
+
+For systemd deployments, see [`deploy/hkgeotiles.service`](deploy/hkgeotiles.service).
+Run the binary as an unprivileged user and ensure its data directories are
+writable by that account.
+
+## Services
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/health` | Readiness check, including the SQLite connection |
+| GET | `/api/tiles/{filename}/{z}/{x}/{y}` | XYZ tile from a named MBTiles file |
+| GET | `/api/tiles/dataset/{dataset_id}/{z}/{x}/{y}` | Tile from the matching dataset zoom segment |
+| GET | `/api/datasets` | Public, non-hidden catalogue |
+| GET | `/api/datasets/available` | Public MBTiles datasets and segments |
+| GET | `/api/datasets/featured` | Public featured datasets |
+| POST | `/api/datasets/view`, `/api/datasets/like` | Increment engagement counts |
+| GET | `/api/mbtiles/index` | Files present in MBTiles storage |
+| GET | `/api/mbtiles/tilejson/{dataset_id}` | TileJSON for a dataset |
+| GET | `/api/csdi/layers` | Active CSDI catalogue entries |
+| GET | `/api/geojson?file=...` | Publicly serve a safe stored GeoJSON file |
+| GET | `/api/wmts` | WMTS capabilities or KVP GetTile |
+| GET | `/api/wmts/{layer}/{matrix}/{row}/{col}[.ext]` | WMTS REST tile; extension is optional |
+| GET/POST | `/api/wfs` | WFS capabilities, schema and feature requests |
+| GET | `/api/wfs/layers` | Active WFS layer catalogue |
+| GET | `/admin/` | Embedded admin application |
+
+Tile coordinates in requests are XYZ and are flipped to TMS for MBTiles lookup.
+Tile responses are content-sniffed, cached for one day, and return `204` for
+empty tiles. Vector tile gzip encoding is negotiated with the client.
+
+### Administrator API
+
+All `/api/admin/*` routes except `/api/admin/auth` require
+`Authorization: Bearer <session-token-or-admin-password>`. Login with
+`POST /api/admin/auth` and `{ "password": "…" }`; the response contains a
+session token. The live event stream accepts that session token through
+`/api/admin/ua-live?token=…`. Password change is
+`PUT /api/admin/auth/password`.
+
+The admin API provides:
+
+* Dataset catalogue CRUD and featured ordering (`/datasets`,
+  `/datasets/featured`).
+* MBTiles dataset, segment, orphan and disk management (`/mbtiles`,
+  `/mbtiles/segments`, `/mbtiles/orphans`, `/disk-usage`).
+* Single multipart and chunked MBTiles upload (`/mbtiles/upload`,
+  `/mbtiles/upload-chunk`, `/mbtiles/upload-assemble`); chunk requests use a
+  raw binary request body with `uploadId`, `chunkIndex` and `totalChunks`
+  query parameters.
+* WFS GeoJSON upload, layer CRUD, bandwidth and WFS quota management
+  (`/wfs/*`).
+* CSDI layer CRUD, catalogue import, deduplication, feature-count probing and
+  department visibility (`/csdi/*`).
+* Tile/WFS quotas, active bans and CIDR blocks (`/mbtiles/quota`,
+  `/wfs/quota`).
+* User-agent block patterns, toggle, incident review and SSE stream
+  (`/ua-blocks`, `/ua-incidents`, `/ua-live`).
+* Tile bandwidth rollups, log pruning, diagnostics, stats, SEO settings,
+  runtime reload and cache management.
+
+## Storage and configuration
+
+Defaults: `private/mbtiles/`, `private/geotiff/static/`,
+`private/mbtiles/chunks/` and `private/hkgeotiles.db`. The app database uses
+SQLite WAL mode and foreign keys. MBTiles files are schema-validated before
+registration and normalized to DELETE journal mode for serving.
+
+The server trusts no forwarded IP headers by default. Set `server.trust_proxy`
+to the number of known proxy hops only when requests actually pass through
+those proxies. Never expose the admin password or database to clients. Use
+TLS at a trusted reverse proxy for public deployments; enable `server.hsts`
+only when the endpoint is HTTPS.
+
+## Implementation notes
+
+* Tokio, Axum and a pooled `rusqlite` connection layer replace the Node/Express
+  and MySQL stack.
+* MBTiles connections, segment metadata, quotas and WFS spatial indexes are
+  cached in memory; access logs are written asynchronously in batches.
+* The rollup uses a persistent log-row watermark, so rerunning it does not
+  count prior log rows again. Period keys are UTC.
+* The admin UI is a small embedded vanilla-JavaScript SPA rather than React.
+  It keeps the returned bearer token in tab-scoped session storage and uses no
+  inline scripts, complying with the admin Content Security Policy.
+* CSDI catalogue probing is limited to 500 records per call and six concurrent
+  requests. Chunk upload currently accepts raw binary chunks; multipart chunk
+  submission is not implemented.
+
+## Development checks
+
+```sh
+cargo fmt --all -- --check
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
+node --check admin-ui/app.js
+```

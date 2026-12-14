@@ -1,8 +1,48 @@
 [package]
-name = "hkgeotiles-rust-geoserver"
-version = "0.1.0"
+name = "hkgeotiles-server"
+version = "0.2.0"
 edition = "2024"
+description = "Standalone MBTiles, WMTS and WFS server for HK GeoTiles with an embedded admin panel"
+
+[lib]
+name = "hkgeotiles_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hkgeotiles-server"
+path = "src/main.rs"
 
 [dependencies]
-axum = "0.8"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+axum = { version = "0.8", features = ["multipart"] }
+bcrypt = "0.19"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+dashmap = "6"
+flate2 = "1"
+fs4 = "1"
+futures-util = "0.3"
+ipnet = "2"
+mime_guess = "2"
+quick-xml = "0.37"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rpassword = "7"
+rstar = "0.12"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "limit", "set-header", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
