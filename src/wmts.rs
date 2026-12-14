@@ -34,8 +34,14 @@ pub async fn kvp(
     RawQuery(query): RawQuery,
 ) -> Response {
     let params = KvParams::new(serde_urlencoded_pairs(query.as_deref().unwrap_or("")));
+    let request = params.get("REQUEST").unwrap_or("GetCapabilities");
+    // QGIS sends a WMS GetCapabilities request when given a bare WMTS URL.
     if let Some(service) = params.get("SERVICE")
         && !service.eq_ignore_ascii_case("WMTS")
+        && !(service.eq_ignore_ascii_case("WMS")
+            && params
+                .get("REQUEST")
+                .is_some_and(|request| request.eq_ignore_ascii_case("GetCapabilities")))
     {
         return wmts_error(
             "InvalidParameterValue",
@@ -43,7 +49,6 @@ pub async fn kvp(
             "SERVICE must be WMTS",
         );
     }
-    let request = params.get("REQUEST").unwrap_or("GetCapabilities");
     if request.eq_ignore_ascii_case("GetCapabilities") {
         return match capabilities(&state, &headers).await {
             Ok(xml) => {
