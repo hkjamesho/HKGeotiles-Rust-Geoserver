@@ -101,6 +101,20 @@ Tile coordinates in requests are XYZ and are flipped to TMS for MBTiles lookup.
 Tile responses are content-sniffed, cached for one day, and return `204` for
 empty tiles. Vector tile gzip encoding is negotiated with the client.
 
+### QGIS WMTS
+
+In the admin Datasets tab, enable WMTS for each MBTiles dataset to publish.
+In QGIS, create a **WMS/WMTS** connection using
+`https://your-server/api/wmts?SERVICE=WMTS&REQUEST=GetCapabilities`, then
+connect and add a layer. The bare `/api/wmts` URL also works with QGIS.
+Capabilities can be cached for up to five minutes after changing a dataset.
+QGIS's WMS/WMTS raster provider needs raster tiles; vector (PBF/MVT) tiles
+require a compatible vector-tile client and styling.
+
+For deployments behind HTTPS or a reverse proxy, set `server.public_url` (or
+`PUBLIC_URL`) to the externally accessible base URL so advertised tile links
+are reachable from QGIS.
+
 ### Administrator API
 
 All `/api/admin/*` routes except `/api/admin/auth` require

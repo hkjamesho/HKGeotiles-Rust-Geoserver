@@ -178,16 +178,38 @@ async fn chunked_mbtiles_upload_is_validated_and_registered() {
             .join("test-map.mbtiles")
             .is_file()
     );
-    state
-        .db
-        .with_conn(|conn| {
-            conn.execute(
-                "UPDATE datasets SET wmts_enabled = 1 WHERE id = 'test-map'",
-                [],
-            )?;
-            Ok(())
-        })
-        .unwrap();
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/wmts/test-map/0/0/0.png",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, response) = call(
+        &app,
+        "PATCH",
+        "/api/admin/mbtiles",
+        Some("test-password-123"),
+        Body::from(json!({"id": "test-map", "wmtsEnabled": true}).to_string()),
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["dataset"]["wmtsEnabled"], true);
+
+    for uri in [
+        "/api/wmts?SERVICE=WMS&REQUEST=GetCapabilities",
+        "/api/wmts?SERVICE=WMTS&REQUEST=GetCapabilities",
+    ] {
+        let (status, response) = call(&app, "GET", uri, None, Body::empty(), None).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        let xml = response["body"].as_str().unwrap();
+        assert!(xml.contains("<ows:Identifier>test-map</ows:Identifier>"));
+        assert!(xml.contains("/api/wmts/test-map/{TileMatrix}/{TileRow}/{TileCol}.png"));
+    }
 
     let (status, response) = call(
         &app,
@@ -221,6 +243,52 @@ async fn chunked_mbtiles_upload_is_validated_and_registered() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/wmts?SERVICE=WMTS&REQUEST=GetTile&LAYER=test-map&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX=0&TILEROW=0&TILECOL=0",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        "PATCH",
+        "/api/admin/mbtiles",
+        Some("test-password-123"),
+        Body::from(json!({"id": "test-map", "wmtsEnabled": false}).to_string()),
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, response) = call(
+        &app,
+        "GET",
+        "/api/wmts?SERVICE=WMS&REQUEST=GetCapabilities",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !response["body"]
+            .as_str()
+            .unwrap()
+            .contains("<ows:Identifier>test-map</ows:Identifier>")
+    );
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/wmts/test-map/0/0/0.png",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     background.shutdown(&state).await;
 }
 
@@ -243,6 +311,14 @@ async fn ogc_capabilities_and_embedded_admin_are_served() {
             .unwrap()
             .contains("version=\"1.0.0\"")
     );
+    for uri in [
+        "/api/wmts?SERVICE=WMS&REQUEST=GetMap",
+        "/api/wmts?SERVICE=WMS",
+        "/api/wmts?SERVICE=WFS&REQUEST=GetCapabilities",
+    ] {
+        let (status, _) = call(&app, "GET", uri, None, Body::empty(), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
 
     let (status, response) = call(
         &app,

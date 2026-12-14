@@ -130,7 +130,14 @@ async function loadPanel(name) {
     $("#datasets-table").innerHTML = rows.map((row) => `<tr>
       <td><code>${escapeHtml(row.id)}</code></td><td>${escapeHtml(row.nameEn)}<br>${escapeHtml(row.nameZh)}</td>
       <td>${escapeHtml(row.sourceType)}</td><td>${escapeHtml(row.status)}</td>
-      <td>${row.isHidden ? "Yes" : "No"}</td><td>${row.isFeatured ? "Yes" : "No"}</td></tr>`).join("");
+      <td>${row.isHidden ? "Yes" : "No"}</td><td>${row.isFeatured ? "Yes" : "No"}</td>
+      <td><button class="button secondary" data-wmts-toggle="${escapeHtml(row.id)}" data-enabled="${!row.wmtsEnabled}">${row.wmtsEnabled ? "Disable" : "Enable"}</button></td></tr>`).join("");
+    $$("[data-wmts-toggle]").forEach((button) => button.addEventListener("click", async () => {
+      try {
+        await request("/mbtiles", {method: "PATCH", body: {id: button.dataset.wmtsToggle, wmtsEnabled: button.dataset.enabled === "true"}});
+        await loadPanel("datasets");
+      } catch (error) { showError(error); }
+    }));
   } else if (name === "mbtiles") {
     const rows = await request("/mbtiles");
     $("#mbtiles-table").innerHTML = rows.map((row) => {
