@@ -74,6 +74,8 @@ impl StorageConfig {
 pub struct AuthConfig {
     /// bcrypt hash; a hash set from the admin panel (stored in the database) takes precedence.
     pub admin_password_hash: Option<String>,
+    /// Bootstrap plaintext password, intended for startup and never stored as plaintext.
+    pub admin_password: Option<String>,
     pub session_ttl_secs: u64,
 }
 
@@ -81,6 +83,7 @@ impl Default for AuthConfig {
     fn default() -> Self {
         Self {
             admin_password_hash: None,
+            admin_password: None,
             session_ttl_secs: 12 * 3600,
         }
     }
@@ -241,6 +244,9 @@ impl Config {
         }
         if let Some(v) = var("ADMIN_PASSWORD_HASH") {
             self.auth.admin_password_hash = Some(v);
+        }
+        if let Some(v) = var("ADMIN_PASSWORD") {
+            self.auth.admin_password = Some(v);
         }
         Ok(())
     }

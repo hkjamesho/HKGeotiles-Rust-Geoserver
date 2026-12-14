@@ -17,7 +17,7 @@ use tokio::{
 };
 
 use crate::{
-    auth::AuthManager,
+    auth::{AuthManager, hash_password},
     catalog::Catalog,
     config::Config,
     db::{self, Db},
@@ -199,6 +199,25 @@ impl AppState {
                 .map_err(|e| AppError::internal(format!("cannot create {}: {e}", dir.display())))?;
         }
         let db = Db::open(&config.storage.db_path)?;
+        let existing_password_hash = db.with_conn(|conn| {
+            db::get_setting(conn, SETTING_PASSWORD_HASH)
+        })?;
+        if existing_password_hash
+            .as_deref()
+            .filter(|hash| !hash.trim().is_empty())
+            .is_none()
+        {
+            let bootstrap_hash = if let Some(hash) = config.auth.admin_password_hash.clone() {
+                Some(hash)
+            } else if let Some(password) = config.auth.admin_password.as_deref() {
+                Some(hash_password(password)?)
+            } else {
+                None
+            };
+            if let Some(hash) = bootstrap_hash {
+                db.with_conn(|conn| db::set_setting(conn, SETTING_PASSWORD_HASH, &hash))?;
+            }
+        }
         let defaults = config.quota.clone();
         db.with_conn(|conn| {
             conn.execute(

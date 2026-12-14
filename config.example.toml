@@ -12,8 +12,9 @@ geojson_dir = "private/geotiff/static"
 db_path = "private/hkgeotiles.db"
 
 [auth]
-# Set with `hkgeotiles-server set-admin-password` (stored in the database),
-# or provide a bcrypt hash through ADMIN_PASSWORD_HASH.
+# Set with `hkgeotiles-server set-admin-password` (stored in the database).
+# For first-run bootstrap, use ADMIN_PASSWORD_HASH or ADMIN_PASSWORD.
+# ADMIN_PASSWORD_HASH takes precedence over ADMIN_PASSWORD.
 session_ttl_secs = 43200
 
 [quota]

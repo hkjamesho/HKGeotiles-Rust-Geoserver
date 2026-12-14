@@ -59,7 +59,9 @@ The default listener is `0.0.0.0:3000`. Copy
 paths and network options for the host. `HOST`, `PORT`, `TRUST_PROXY`,
 `PUBLIC_URL`, `MBTILES_DIR`, `GEOJSON_DIR`, `CHUNKS_DIR`, `DB_PATH`, and
 `ADMIN_PASSWORD_HASH` environment variables override the matching settings.
-SQLite migrations run at startup.
+`ADMIN_PASSWORD` can bootstrap a first-run credential, but it is hashed immediately
+and only the bcrypt hash is stored in SQLite. `ADMIN_PASSWORD_HASH` takes precedence
+for bootstrap. SQLite migrations run at startup.
 
 Set the administrator password interactively before exposing the service:
 
