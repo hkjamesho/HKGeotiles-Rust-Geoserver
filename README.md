@@ -5,6 +5,47 @@ catalogue and an embedded administrator interface. The server stores its
 application database, uploaded MBTiles and WFS GeoJSON in configurable local
 directories; it does not require MySQL or Node.js.
 
+## Install
+
+Prebuilt binaries are published for Linux (x86_64/aarch64, glibc), macOS
+(Apple silicon/Intel) and Windows (x64) when a `v*` tag is pushed. The
+installers verify the SHA-256 checksum, write a starter config with absolute
+paths, and prompt for the admin password.
+
+**Linux / macOS** (run with `sudo sh` on Linux for a system install with a
+dedicated `hkgeotiles` user; otherwise it installs per user):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/hkjamesho/HKGeotiles-Rust-Geoserver/main/install.sh | sh
+# also install and start a background service (systemd / launchd):
+curl -fsSL https://raw.githubusercontent.com/hkjamesho/HKGeotiles-Rust-Geoserver/main/install.sh | sh -s -- --service
+```
+
+**Windows** (PowerShell; use an elevated prompt for a machine-wide install):
+
+```powershell
+irm https://raw.githubusercontent.com/hkjamesho/HKGeotiles-Rust-Geoserver/main/install.ps1 | iex
+# with options:
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/hkjamesho/HKGeotiles-Rust-Geoserver/main/install.ps1))) -Service
+```
+
+| | Linux (root) | Linux (user) | macOS | Windows (admin / user) |
+|---|---|---|---|---|
+| Binary | `/usr/local/bin` | `~/.local/bin` | `~/.local/bin` | `%ProgramFiles%\HKGeoTiles` / `%LOCALAPPDATA%\Programs\HKGeoTiles` |
+| Config | `/etc/hkgeotiles` | `~/.config/hkgeotiles` | `~/Library/Application Support/HKGeoTiles` | `<data>\config.toml` |
+| Data | `/var/lib/hkgeotiles` | `~/.local/share/hkgeotiles` | `…/HKGeoTiles/data` | `%ProgramData%\HKGeoTiles` / `%LOCALAPPDATA%\HKGeoTiles` |
+| Service | systemd unit | systemd `--user` | launchd LaunchAgent | startup task (SYSTEM) / logon Run entry |
+
+Options: `--version v0.2.0` / `-Version`, `--service` / `-Service`,
+`--from-source` / `-FromSource` (needs Rust), `--port`, `--host`,
+`--no-password` / `-NoPassword`, `--prefix` / `-InstallDir`, and
+`--uninstall [--purge]` / `-Uninstall [-Purge]`. Re-running the installer
+upgrades the binary, keeps the config and database, and restarts a running
+service. Both scripts are plain text; read them before piping to a shell.
+
+Releases are built by `.github/workflows/release.yml`: bump `version` in
+`Cargo.toml`, then push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`).
+
 ## Build and run
 
 ```sh
