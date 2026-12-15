@@ -48,7 +48,7 @@ async fn run() -> Result<(), String> {
             hkgeotiles_server::serve(config, shutdown_signal())
                 .await
                 .map_err(|e| format!("server failed: {e}"))
-        },
+        }
         "hash-password" => {
             let password = prompt_password()?;
             let hash = tokio::task::spawn_blocking(move || hash_password(&password))
@@ -104,7 +104,10 @@ fn ensure_admin_password_at_startup(config: &Config) -> Result<(), String> {
     let hash = hash_password_sync(&password)?;
     db.with_conn(|conn| db::set_setting(conn, SETTING_PASSWORD_HASH, &hash))
         .map_err(|e| e.to_string())?;
-    println!("Admin password stored in {}", config.storage.db_path.display());
+    println!(
+        "Admin password stored in {}",
+        config.storage.db_path.display()
+    );
     Ok(())
 }
 

@@ -199,9 +199,8 @@ impl AppState {
                 .map_err(|e| AppError::internal(format!("cannot create {}: {e}", dir.display())))?;
         }
         let db = Db::open(&config.storage.db_path)?;
-        let existing_password_hash = db.with_conn(|conn| {
-            db::get_setting(conn, SETTING_PASSWORD_HASH)
-        })?;
+        let existing_password_hash =
+            db.with_conn(|conn| db::get_setting(conn, SETTING_PASSWORD_HASH))?;
         if existing_password_hash
             .as_deref()
             .filter(|hash| !hash.trim().is_empty())
