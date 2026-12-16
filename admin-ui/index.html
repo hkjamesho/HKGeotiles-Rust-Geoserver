@@ -15,12 +15,16 @@
   </header>
   <main>
     <section id="login-view" class="login-card" hidden>
-      <h1>Administrator sign in</h1>
-      <p>Use the server administrator password to start a session.</p>
+      <h1 id="login-title">Administrator sign in</h1>
+      <p id="login-description">Use the server administrator password to start a session.</p>
       <form id="login-form">
         <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button class="button" type="submit">Sign in</button>
+        <input id="password" name="password" type="password" autocomplete="current-password" minlength="10" required>
+        <div id="setup-confirm" hidden>
+          <label for="confirm-password">Confirm password</label>
+          <input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="10">
+        </div>
+        <button id="login-submit" class="button" type="submit">Sign in</button>
       </form>
       <p id="login-error" class="error" role="alert"></p>
     </section>
@@ -31,9 +35,9 @@
         <button class="tab" data-panel="datasets">Datasets</button>
         <button class="tab" data-panel="mbtiles">MBTiles</button>
         <button class="tab" data-panel="wfs">WFS</button>
-        <button class="tab" data-panel="csdi">CSDI</button>
         <button class="tab" data-panel="quota">Quotas</button>
         <button class="tab" data-panel="ua">UA incidents</button>
+        <button class="tab" data-panel="system">System</button>
       </nav>
       <p id="notice" role="status" aria-live="polite"></p>
       <section id="panel-overview" class="panel">
@@ -43,8 +47,8 @@
         <pre id="live-events" class="event-stream" aria-live="polite"></pre>
       </section>
       <section id="panel-datasets" class="panel" hidden>
-        <div class="panel-heading"><div><h1>Datasets</h1><p>Review and edit the public dataset catalogue.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
-        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Source</th><th>Status</th><th>Hidden</th><th>Featured</th><th>WMTS</th></tr></thead><tbody id="datasets-table"></tbody></table></div>
+        <div class="panel-heading"><div><h1>Datasets</h1><p>Review and edit the public dataset catalogue.</p></div><div class="toolbar"><button id="add-dataset" class="button">Add dataset</button><button class="button secondary" data-refresh>Refresh</button></div></div>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Name and description</th><th>Source</th><th>Status</th><th>Hidden</th><th>Featured</th><th>Actions</th></tr></thead><tbody id="datasets-table"></tbody></table></div>
       </section>
       <section id="panel-mbtiles" class="panel" hidden>
         <div class="panel-heading"><div><h1>MBTiles</h1><p>Manage stored segments and upload archives.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
@@ -63,11 +67,17 @@
           <progress id="upload-progress" max="100" value="0" hidden></progress>
           <span id="upload-status"></span>
         </form>
+        <div id="orphan-manager" hidden>
+          <div class="section-heading"><div><h2>Orphan MBTiles files</h2><span id="orphan-total"></span></div><button id="delete-all-orphans" class="button danger">Delete all orphans</button></div>
+          <div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>Actions</th></tr></thead><tbody id="orphan-files"></tbody></table></div>
+          <h2>Incomplete uploads</h2><div class="table-wrap"><table><thead><tr><th>Upload ID</th><th>Parts</th><th>Size</th><th>Actions</th></tr></thead><tbody id="orphan-chunks"></tbody></table></div>
+        </div>
         <pre id="mbtiles-output" class="json-view" hidden></pre>
       </section>
       <section id="panel-wfs" class="panel" hidden>
         <div class="panel-heading"><div><h1>WFS layers</h1><p>Published GeoJSON feature layers.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
-        <div class="table-wrap"><table><thead><tr><th>Type name</th><th>Title</th><th>Features</th><th>Requests</th><th>Active</th><th></th></tr></thead><tbody id="wfs-table"></tbody></table></div>
+        <form id="wfs-filter-form" class="toolbar"><label>Sort<select id="wfs-sort"><option value="category">Category</option><option value="name">Name</option><option value="recent">Recently added</option></select></label><label>Category<input id="wfs-category-filter" placeholder="All categories"></label><button class="button secondary" type="submit">Apply</button></form>
+        <div class="table-wrap"><table><thead><tr><th>Type name</th><th>Name and description</th><th>Category</th><th>Features</th><th>Requests</th><th>Active</th><th>Actions</th></tr></thead><tbody id="wfs-table"></tbody></table></div>
         <form id="wfs-upload" class="card upload-form">
           <h2>Publish GeoJSON</h2>
           <div class="form-grid">
@@ -80,33 +90,83 @@
           <button class="button" type="submit">Upload layer</button>
         </form>
       </section>
-      <section id="panel-csdi" class="panel" hidden>
-        <div class="panel-heading"><div><h1>CSDI catalogue</h1><p>External spatial data service entries.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
-        <div class="table-wrap"><table><thead><tr><th>Department</th><th>Title</th><th>Type</th><th>Active</th><th></th></tr></thead><tbody id="csdi-table"></tbody></table></div>
-        <form id="catalogue-import" class="card">
-          <h2>Import catalogue JSON</h2>
-          <label>JSON file<input id="catalogue-file" type="file" accept="application/json,.json" required></label>
-          <button class="button" type="submit">Import</button>
-        </form>
-      </section>
       <section id="panel-quota" class="panel" hidden>
         <div class="panel-heading"><div><h1>IP quotas</h1><p>Bandwidth limits and active bans.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
         <div class="quota-grid">
           <form id="tile-quota" class="card"><h2>Tile quota</h2><label>Hourly bytes<input name="hourlyLimitBytes" type="number" min="0"></label><label>Daily bytes<input name="dailyLimitBytes" type="number" min="0"></label><label>Requests/minute<input name="perMinuteLimit" type="number" min="0"></label><button class="button">Save tile quota</button></form>
           <form id="wfs-quota" class="card"><h2>WFS quota</h2><label>Hourly bytes<input name="hourlyLimitBytes" type="number" min="0"></label><label>Daily bytes<input name="dailyLimitBytes" type="number" min="0"></label><label>Requests/minute<input name="perMinuteLimit" type="number" min="0"></label><button class="button">Save WFS quota</button></form>
         </div>
-        <h2>Tile bans and current usage</h2><pre id="tile-bans" class="json-view"></pre>
-        <h2>WFS bans</h2><pre id="wfs-bans" class="json-view"></pre>
+        <h2>Manual IP and CIDR blocks</h2>
+        <form id="ip-block-add" class="toolbar"><input name="cidr" placeholder="IP address or CIDR" required><input name="note" placeholder="Reason"><button class="button">Add block</button></form>
+        <div class="table-wrap"><table><thead><tr><th>Address</th><th>Note</th><th>Created</th><th>Actions</th></tr></thead><tbody id="ip-blocks-table"></tbody></table></div>
+        <h2>Tile bans</h2><div class="table-wrap"><table><thead><tr><th>IP</th><th>Reason</th><th>Bytes</th><th>Expires</th><th>Actions</th></tr></thead><tbody id="tile-bans-table"></tbody></table></div>
+        <h2>WFS bans</h2><div class="table-wrap"><table><thead><tr><th>IP</th><th>Reason</th><th>Bytes</th><th>Expires</th><th>Actions</th></tr></thead><tbody id="wfs-bans-table"></tbody></table></div>
+        <h2>Highest tile usage</h2><div class="table-wrap"><table><thead><tr><th>IP</th><th>Hourly</th><th>Daily</th><th>Requests/min</th></tr></thead><tbody id="tile-usage-table"></tbody></table></div>
       </section>
       <section id="panel-ua" class="panel" hidden>
         <div class="panel-heading"><div><h1>User-agent blocking</h1><p>Review incidents and manage blocking rules.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
         <label class="toggle"><input id="ua-toggle" type="checkbox"> Enable user-agent blocking</label>
         <form id="ua-add" class="toolbar"><input name="pattern" placeholder="User-agent pattern" required><input name="note" placeholder="Note"><button class="button">Add pattern</button></form>
-        <pre id="ua-blocks" class="json-view"></pre>
-        <div class="table-wrap"><table><thead><tr><th>Time</th><th>IP</th><th>User agent</th><th>Path</th><th>Status</th><th></th></tr></thead><tbody id="incidents-table"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Pattern</th><th>Note</th><th>Created</th><th>Actions</th></tr></thead><tbody id="ua-blocks-table"></tbody></table></div>
+        <div class="section-heading"><div><h2>Incidents</h2><span id="incident-counts"></span></div><label>Status<select id="incident-status"><option value="all">All</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="ignored">Ignored</option><option value="blocked">Blocked</option></select></label></div>
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>IP</th><th>User agent</th><th>Path</th><th>Status</th><th>Actions</th></tr></thead><tbody id="incidents-table"></tbody></table></div>
+      </section>
+      <section id="panel-system" class="panel" hidden>
+        <div class="panel-heading"><div><h1>System</h1><p>Runtime settings, diagnostics, and maintenance.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <div class="settings-grid">
+          <form id="password-form" class="card"><h2>Change admin password</h2><label>Current password<input name="currentPassword" type="password" autocomplete="current-password" required></label><label>New password<input name="newPassword" type="password" autocomplete="new-password" minlength="10" required></label><label>Confirm new password<input name="confirmPassword" type="password" autocomplete="new-password" minlength="10" required></label><button class="button" type="submit">Change password</button></form>
+          <form id="seo-form" class="card"><h2>SEO settings</h2><label>JSON configuration<textarea id="seo-settings" rows="12" spellcheck="false"></textarea></label><button class="button" type="submit">Save SEO settings</button></form>
+        </div>
+        <h2>Cache and runtime</h2><div class="toolbar"><select id="cache-name"><option value="all">All caches</option><option value="mbtiles">MBTiles</option><option value="catalog">Catalogue</option><option value="spatial">Spatial</option></select><button id="clear-cache" class="button danger">Clear cache</button><button id="reload-runtime" class="button secondary">Reload runtime</button><button id="run-migrations" class="button secondary">Run migrations</button></div>
+        <pre id="cache-summary" class="json-view"></pre>
+        <h2>Statistics maintenance</h2><div class="toolbar"><button id="run-rollup" class="button secondary">Run rollup</button><label>Retain days<input id="retention-days" type="number" min="1" max="3650" value="365"></label><button id="prune-logs" class="button danger">Prune access logs</button></div>
+        <div class="settings-grid"><div><h2>Tile bandwidth</h2><pre id="tile-statistics" class="json-view"></pre></div><div><h2>WFS bandwidth</h2><pre id="wfs-statistics" class="json-view"></pre></div><div><h2>Dataset statistics</h2><pre id="dataset-statistics" class="json-view"></pre></div><div><h2>Bandwidth diagnostics</h2><pre id="bandwidth-diagnostics" class="json-view"></pre></div></div>
       </section>
     </section>
   </main>
+
+  <dialog id="dataset-dialog">
+    <form id="dataset-edit-form">
+      <div class="dialog-heading"><div><h2 id="dataset-edit-title">Edit dataset</h2><p>Update catalogue metadata and publication controls.</p></div></div>
+      <div class="form-grid">
+        <label>Dataset ID<input name="id" required pattern="[A-Za-z0-9_.-]+" maxlength="128"></label>
+        <label>English name<input name="nameEn" required maxlength="255"></label>
+        <label>Chinese name<input name="nameZh" maxlength="255"></label>
+        <label>Category<input name="category" maxlength="255"></label>
+        <label>Status<input name="status" maxlength="64"></label>
+        <label>Sort order<input name="sortOrder" type="number"></label>
+      </div>
+      <label>Description<textarea name="description" rows="5"></textarea></label>
+      <div class="checkbox-row">
+        <label class="toggle"><input name="isHidden" type="checkbox"> Hidden</label>
+        <label class="toggle"><input name="isFeatured" type="checkbox"> Featured</label>
+        <label class="toggle"><input name="wmtsEnabled" type="checkbox"> WMTS enabled</label>
+      </div>
+      <div class="dialog-actions"><button id="dataset-edit-cancel" class="button secondary" type="button">Cancel</button><button class="button" type="submit">Save changes</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="wfs-dialog">
+    <form id="wfs-edit-form">
+      <div class="dialog-heading"><div><h2 id="wfs-edit-title">Edit WFS layer</h2><p>Update the published names, description, and display settings.</p></div></div>
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <label>Type name<input name="typeName" required pattern="[A-Za-z_][A-Za-z0-9_.-]{0,63}" maxlength="64"></label>
+        <label>English name<input name="titleEn" required maxlength="255"></label>
+        <label>Chinese name<input name="titleZh" maxlength="255"></label>
+        <label>Category<input name="category" maxlength="255"></label>
+        <label>Map color<input name="color" type="color"></label>
+      </div>
+      <label>Description<textarea name="abstract" rows="5"></textarea></label>
+      <label class="toggle"><input name="isActive" type="checkbox"> Published and available through WFS</label>
+      <div class="dialog-actions"><button id="wfs-edit-cancel" class="button secondary" type="button">Cancel</button><button class="button" type="submit">Save changes</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="segments-dialog" class="segments-dialog">
+    <div class="dialog-heading"><div><h2 id="segment-manager-title">Manage segments</h2><p>Adjust zoom coverage or remove individual MBTiles files.</p></div><button id="segments-close" class="button secondary" type="button">Close</button></div>
+    <div id="segments-list" class="segments-list"></div>
+  </dialog>
   <script src="/admin/app.js" defer></script>
 </body>
 </html>

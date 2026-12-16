@@ -1,4 +1,4 @@
-use std::fmt::Write as _;
+use std::{collections::BTreeMap, fmt::Write as _};
 
 use axum::{
     extract::{Path, RawQuery, State},
@@ -173,7 +173,8 @@ struct WmtsLayer {
     abstract_: String,
     format: Option<String>,
     bounds: [f64; 4],
-    zoom: (u32, u32),
+    /// `(zoom, min_col, max_col, min_row, max_row)` from stored tiles when available.
+    limits: Vec<(u32, u64, u64, u64, u64)>,
 }
 
 async fn capabilities(state: &AppState, headers: &HeaderMap) -> AppResult<String> {
@@ -198,6 +199,8 @@ async fn capabilities(state: &AppState, headers: &HeaderMap) -> AppResult<String
             continue;
         };
         let meta = merged_meta(state, &runtime.segments).await;
+        let bounds = meta.bounds.unwrap_or([113.8, 22.1, 114.5, 22.6]);
+        let limits = matrix_limits(state, &runtime, bounds, zoom).await?;
         let title = match (name_en.is_empty(), name_zh.is_empty()) {
             (false, false) => format!("{name_en} / {name_zh}"),
             (false, true) => name_en,
@@ -209,8 +212,8 @@ async fn capabilities(state: &AppState, headers: &HeaderMap) -> AppResult<String
             title,
             abstract_: description,
             format: meta.format,
-            bounds: meta.bounds.unwrap_or([113.8, 22.1, 114.5, 22.6]),
-            zoom: (zoom.0, zoom.1.min(MAX_ZOOM)),
+            bounds,
+            limits,
         });
     }
     Ok(build_capabilities(state, &base, &layers))
@@ -278,8 +281,7 @@ fn build_capabilities(state: &AppState, base: &str, layers: &[WmtsLayer]) -> Str
             title = xml_escape(&layer.title),
             abstract_ = xml_escape(&layer.abstract_),
         );
-        for z in layer.zoom.0..=layer.zoom.1 {
-            let (min_col, max_col, min_row, max_row) = tile_limits(layer.bounds, z);
+        for (z, min_col, max_col, min_row, max_row) in &layer.limits {
             let _ = writeln!(
                 xml,
                 "          <TileMatrixLimits><TileMatrix>{z}</TileMatrix><MinTileRow>{min_row}</MinTileRow><MaxTileRow>{max_row}</MaxTileRow><MinTileCol>{min_col}</MinTileCol><MaxTileCol>{max_col}</MaxTileCol></TileMatrixLimits>"
@@ -323,6 +325,53 @@ fn build_capabilities(state: &AppState, base: &str, layers: &[WmtsLayer]) -> Str
 "#
     );
     xml
+}
+
+/// Prefer stored tile envelopes. Fall back to the dataset bounding box when a file has no tiles.
+async fn matrix_limits(
+    state: &AppState,
+    runtime: &crate::catalog::DatasetRuntime,
+    bounds: [f64; 4],
+    zoom: (u32, u32),
+) -> AppResult<Vec<(u32, u64, u64, u64, u64)>> {
+    let mut stored = BTreeMap::new();
+    for segment in &runtime.segments {
+        let Ok(Some(extents)) = state.mbtiles.zoom_extents(&segment.filename).await else {
+            continue;
+        };
+        for extent in extents {
+            if extent.zoom > MAX_ZOOM {
+                continue;
+            }
+            let next = (
+                u64::from(extent.min_col),
+                u64::from(extent.max_col),
+                u64::from(extent.min_row),
+                u64::from(extent.max_row),
+            );
+            stored
+                .entry(extent.zoom)
+                .and_modify(|current: &mut (u64, u64, u64, u64)| {
+                    current.0 = current.0.min(next.0);
+                    current.1 = current.1.max(next.1);
+                    current.2 = current.2.min(next.2);
+                    current.3 = current.3.max(next.3);
+                })
+                .or_insert(next);
+        }
+    }
+    if stored.is_empty() {
+        return Ok((zoom.0..=zoom.1.min(MAX_ZOOM))
+            .map(|z| {
+                let (min_col, max_col, min_row, max_row) = tile_limits(bounds, z);
+                (z, min_col, max_col, min_row, max_row)
+            })
+            .collect());
+    }
+    Ok(stored
+        .into_iter()
+        .map(|(z, (min_col, max_col, min_row, max_row))| (z, min_col, max_col, min_row, max_row))
+        .collect())
 }
 
 /// Column/row range covering `bounds` (lon/lat) at zoom `z`: (min_col, max_col, min_row, max_row).

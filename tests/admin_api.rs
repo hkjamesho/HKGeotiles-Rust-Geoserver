@@ -113,6 +113,27 @@ async fn admin_auth_and_dataset_crud() {
     assert_eq!(status, StatusCode::OK, "{data}");
     assert_eq!(data.as_array().unwrap().len(), 1);
 
+    let (status, data) = call(
+        &app,
+        "PATCH",
+        "/api/admin/datasets",
+        Some("test-password-123"),
+        Body::from(
+            json!({
+                "id": "test-map",
+                "nameEn": "Renamed map",
+                "nameZh": "新名稱",
+                "description": "Updated description"
+            })
+            .to_string(),
+        ),
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["dataset"]["nameEn"], "Renamed map");
+    assert_eq!(data["dataset"]["description"], "Updated description");
+
     let (status, _) = call(
         &app,
         "DELETE",
@@ -178,7 +199,7 @@ async fn chunked_mbtiles_upload_is_validated_and_registered() {
             .join("test-map.mbtiles")
             .is_file()
     );
-    let (status, _) = call(
+    let (status, response) = call(
         &app,
         "GET",
         "/api/wmts/test-map/0/0/0.png",
@@ -187,7 +208,7 @@ async fn chunked_mbtiles_upload_is_validated_and_registered() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::OK, "{response}");
     let (status, response) = call(
         &app,
         "PATCH",

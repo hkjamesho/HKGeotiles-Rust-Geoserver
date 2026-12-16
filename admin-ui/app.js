@@ -5,6 +5,9 @@ const tokenKey = "hkgeotiles.admin.token";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 let liveSource;
+const datasetRows = new Map();
+const mbtilesRows = new Map();
+const wfsRows = new Map();
 
 function token() {
   return sessionStorage.getItem(tokenKey) || "";
@@ -20,15 +23,6 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   })[char]);
-}
-
-function safeHref(value) {
-  try {
-    const url = new URL(String(value), location.origin);
-    return ["http:", "https:"].includes(url.protocol) ? escapeHtml(url.href) : "#";
-  } catch {
-    return "#";
-  }
 }
 
 async function request(path, options = {}) {
@@ -63,14 +57,22 @@ function showApp(authenticated) {
 }
 
 function showError(error) {
-  notify(error.message || String(error), true);
+  const message = error.message || String(error);
+  notify(message, true);
+  if (!$("#login-view").hidden) $("#login-error").textContent = message;
 }
 
 async function checkSession() {
   if (!token()) {
     const status = await fetch(`${API}/auth`).then((r) => r.json());
+    document.body.dataset.authConfigured = String(status.configured);
     if (!status.configured) {
-      $("#login-error").textContent = "No admin password is configured. Run `hkgeotiles-server set-admin-password` on the server.";
+      $("#login-title").textContent = "Create administrator password";
+      $("#login-description").textContent = "Set the password for the first admin login.";
+      $("#setup-confirm").hidden = false;
+      $("#confirm-password").required = true;
+      $("#password").autocomplete = "new-password";
+      $("#login-submit").textContent = "Create password";
     }
     showApp(false);
     return;
@@ -92,9 +94,12 @@ $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("#login-error").textContent = "";
   try {
-    const result = await request("/auth", {
+    const setup = document.body.dataset.authConfigured === "false";
+    const result = await request(setup ? "/auth/setup" : "/auth", {
       method: "POST",
-      body: {password: $("#password").value}
+      body: setup
+        ? {password: $("#password").value, confirmPassword: $("#confirm-password").value}
+        : {password: $("#password").value}
     });
     sessionStorage.setItem(tokenKey, result.token);
     $("#password").value = "";
@@ -127,86 +132,256 @@ async function loadPanel(name) {
     $("#overview-data").textContent = JSON.stringify(await request("/overview"), null, 2);
   } else if (name === "datasets") {
     const rows = await request("/datasets");
+    datasetRows.clear();
+    for (const row of rows) datasetRows.set(row.id, row);
     $("#datasets-table").innerHTML = rows.map((row) => `<tr>
-      <td><code>${escapeHtml(row.id)}</code></td><td>${escapeHtml(row.nameEn)}<br>${escapeHtml(row.nameZh)}</td>
+      <td><code>${escapeHtml(row.id)}</code></td>
+      <td><strong>${escapeHtml(row.nameEn || "Unnamed")}</strong><br>${escapeHtml(row.nameZh || "")}<p class="table-description">${escapeHtml(row.description || "")}</p></td>
       <td>${escapeHtml(row.sourceType)}</td><td>${escapeHtml(row.status)}</td>
       <td>${row.isHidden ? "Yes" : "No"}</td><td>${row.isFeatured ? "Yes" : "No"}</td>
-      <td><button class="button secondary" data-wmts-toggle="${escapeHtml(row.id)}" data-enabled="${!row.wmtsEnabled}">${row.wmtsEnabled ? "Disable" : "Enable"}</button></td></tr>`).join("");
+      <td class="row-actions"><button class="button secondary" data-edit-dataset="${escapeHtml(row.id)}">Edit</button>
+        <button class="button secondary" data-wmts-toggle="${escapeHtml(row.id)}" data-enabled="${!row.wmtsEnabled}">${row.wmtsEnabled ? "Disable WMTS" : "Enable WMTS"}</button>
+        <button class="button danger" data-delete-catalogue="${escapeHtml(row.id)}">Delete</button></td></tr>`).join("");
+    $$("[data-edit-dataset]").forEach((button) => button.addEventListener("click", () => {
+      openDatasetEditor(datasetRows.get(button.dataset.editDataset), "/datasets");
+    }));
     $$("[data-wmts-toggle]").forEach((button) => button.addEventListener("click", async () => {
       try {
-        await request("/mbtiles", {method: "PATCH", body: {id: button.dataset.wmtsToggle, wmtsEnabled: button.dataset.enabled === "true"}});
+        await request("/datasets", {method: "PATCH", body: {id: button.dataset.wmtsToggle, wmtsEnabled: button.dataset.enabled === "true"}});
+        notify(`WMTS ${button.dataset.enabled === "true" ? "enabled" : "disabled"}.`);
+        await loadPanel("datasets");
+      } catch (error) { showError(error); }
+    }));
+    $$("[data-delete-catalogue]").forEach((button) => button.addEventListener("click", async () => {
+      const id = button.dataset.deleteCatalogue;
+      if (!confirm(`Delete catalogue dataset ${id}? MBTiles files will be kept as orphan files.`)) return;
+      try {
+        await request(`/datasets?id=${encodeURIComponent(id)}`, {method: "DELETE"});
+        notify("Dataset deleted. Any MBTiles files were kept.");
         await loadPanel("datasets");
       } catch (error) { showError(error); }
     }));
   } else if (name === "mbtiles") {
     const rows = await request("/mbtiles");
+    mbtilesRows.clear();
+    for (const row of rows) mbtilesRows.set(row.id, row);
     $("#mbtiles-table").innerHTML = rows.map((row) => {
+      if (!row) return "";
       const segments = row.segments || [];
       const zooms = segments.map((segment) => `${segment.zoomMin}–${segment.zoomMax}`).join(", ");
-      return `<tr><td><strong>${escapeHtml(row.dataset.nameEn)}</strong><br><code>${escapeHtml(row.dataset.id)}</code></td>
+      const datasetId = row.id || "";
+      const datasetName = row.nameEn || row.nameZh || datasetId;
+      return `<tr><td><strong>${escapeHtml(datasetName)}</strong><br><code>${escapeHtml(datasetId)}</code><p class="table-description">${escapeHtml(row.description || "")}</p></td>
         <td>${segments.length}</td><td>${formatBytes(row.totalBytes)}</td><td>${escapeHtml(zooms || "—")}</td>
-        <td><button class="button danger" data-delete-dataset="${escapeHtml(row.dataset.id)}">Delete dataset</button></td></tr>`;
+        <td class="row-actions"><button class="button secondary" data-edit-mbtiles="${escapeHtml(datasetId)}">Edit metadata</button>
+          <button class="button secondary" data-manage-segments="${escapeHtml(datasetId)}">Manage segments</button>
+          <button class="button danger" data-delete-dataset="${escapeHtml(datasetId)}">Delete dataset</button></td></tr>`;
     }).join("");
+    $$("[data-edit-mbtiles]").forEach((button) => button.addEventListener("click", () => {
+      openDatasetEditor(mbtilesRows.get(button.dataset.editMbtiles), "/mbtiles");
+    }));
+    $$("[data-manage-segments]").forEach((button) => button.addEventListener("click", () => {
+      openSegmentManager(mbtilesRows.get(button.dataset.manageSegments));
+    }));
     $$("[data-delete-dataset]").forEach((button) => button.addEventListener("click", async () => {
-      if (!confirm(`Delete MBTiles dataset ${button.dataset.deleteDataset}?`)) return;
+      const id = button.dataset.deleteDataset;
+      if (!confirm(`Delete MBTiles dataset ${id} and all unshared MBTiles files? This cannot be undone.`)) return;
       try {
-        await request(`/mbtiles?id=${encodeURIComponent(button.dataset.deleteDataset)}`, {method: "DELETE"});
+        await request(`/mbtiles?id=${encodeURIComponent(id)}`, {method: "DELETE"});
         notify("Dataset and unshared files deleted.");
         await loadPanel("mbtiles");
       } catch (error) { showError(error); }
     }));
   } else if (name === "wfs") {
-    const rows = await request("/wfs/layers");
+    const wfsParams = new URLSearchParams();
+    if ($("#wfs-sort").value) wfsParams.set("sort", $("#wfs-sort").value);
+    if ($("#wfs-category-filter").value.trim()) wfsParams.set("category", $("#wfs-category-filter").value.trim());
+    const rows = await request(`/wfs/layers?${wfsParams}`);
+    wfsRows.clear();
+    for (const row of rows) wfsRows.set(row.id, row);
     $("#wfs-table").innerHTML = rows.map((row) => `<tr>
-      <td><code>${escapeHtml(row.typeName)}</code></td><td>${escapeHtml(row.titleEn)}</td>
-      <td>${row.featureCount}</td><td>${row.requestCount}</td><td>${row.isActive ? "Yes" : "No"}</td>
-      <td><button class="button secondary" data-wfs-toggle="${escapeHtml(row.id)}" data-active="${!row.isActive}">${row.isActive ? "Disable" : "Enable"}</button></td></tr>`).join("");
+      <td><code>${escapeHtml(row.typeName)}</code></td>
+      <td><strong>${escapeHtml(row.titleEn || "Unnamed")}</strong><br>${escapeHtml(row.titleZh || "")}<p class="table-description">${escapeHtml(row.abstract || "")}</p></td>
+      <td>${escapeHtml(row.category || "")}</td><td>${row.featureCount}</td><td>${row.requestCount}</td><td>${row.isActive ? "Yes" : "No"}</td>
+      <td class="row-actions"><button class="button secondary" data-edit-wfs="${escapeHtml(row.id)}">Edit</button>
+        <button class="button secondary" data-wfs-toggle="${escapeHtml(row.id)}" data-active="${!row.isActive}">${row.isActive ? "Disable" : "Enable"}</button>
+        <button class="button danger" data-delete-wfs="${escapeHtml(row.id)}">Delete</button></td></tr>`).join("");
+    $$("[data-edit-wfs]").forEach((button) => button.addEventListener("click", () => {
+      openWfsEditor(wfsRows.get(button.dataset.editWfs));
+    }));
     $$("[data-wfs-toggle]").forEach((button) => button.addEventListener("click", async () => {
       try {
         await request("/wfs/layers", {method: "PATCH", body: {id: button.dataset.wfsToggle, isActive: button.dataset.active === "true"}});
+        notify(`WFS layer ${button.dataset.active === "true" ? "enabled" : "disabled"}.`);
         await loadPanel("wfs");
       } catch (error) { showError(error); }
     }));
-  } else if (name === "csdi") {
-    const rows = await request("/csdi/layers");
-    $("#csdi-table").innerHTML = rows.map((row) => `<tr>
-      <td>${escapeHtml(row.dept)}</td><td>${escapeHtml(row.titleEn)}<br><a href="${safeHref(row.serviceUrl)}" rel="noreferrer noopener">${escapeHtml(row.serviceUrl)}</a></td>
-      <td>${escapeHtml(row.serviceType)}</td><td>${row.isActive ? "Yes" : "No"}</td>
-      <td><button class="button secondary" data-csdi-toggle="${escapeHtml(row.id)}" data-active="${!row.isActive}">${row.isActive ? "Disable" : "Enable"}</button></td></tr>`).join("");
-    $$("[data-csdi-toggle]").forEach((button) => button.addEventListener("click", async () => {
+    $$("[data-delete-wfs]").forEach((button) => button.addEventListener("click", async () => {
+      const id = button.dataset.deleteWfs;
+      const layer = wfsRows.get(id);
+      if (!confirm(`Delete WFS layer ${layer?.typeName || id} and its GeoJSON file? This cannot be undone.`)) return;
       try {
-        await request("/csdi/layers", {method: "PATCH", body: {id: button.dataset.csdiToggle, isActive: button.dataset.active === "true"}});
-        await loadPanel("csdi");
+        await request(`/wfs/layers?id=${encodeURIComponent(id)}`, {method: "DELETE"});
+        notify("WFS layer and GeoJSON file deleted.");
+        await loadPanel("wfs");
       } catch (error) { showError(error); }
     }));
   } else if (name === "quota") {
-    const [tile, wfs, bans, wfsBans] = await Promise.all([
+    const [tile, wfs, bans, wfsBans, blocks] = await Promise.all([
       request("/mbtiles/quota"), request("/wfs/quota"),
-      request("/mbtiles/quota/bans"), request("/wfs/quota/bans")
+      request("/mbtiles/quota/bans"), request("/wfs/quota/bans"),
+      request("/mbtiles/quota/blocks")
     ]);
     setFormValues($("#tile-quota"), tile);
     setFormValues($("#wfs-quota"), wfs);
-    $("#tile-bans").textContent = JSON.stringify(bans, null, 2);
-    $("#wfs-bans").textContent = JSON.stringify(wfsBans, null, 2);
+    renderBans("tile-bans-table", bans.bans || [], "tile");
+    renderBans("wfs-bans-table", wfsBans.bans || [], "wfs");
+    $("#tile-usage-table").innerHTML = (bans.topUsage || []).map((row) => `<tr><td>${escapeHtml(row.ip)}</td><td>${formatBytes(row.hourBytes)}</td><td>${formatBytes(row.dayBytes)}</td><td>${row.minuteRequests}</td></tr>`).join("") || `<tr><td colspan="4">No active usage.</td></tr>`;
+    $("#ip-blocks-table").innerHTML = (blocks.blocks || []).map((row) => `<tr><td><code>${escapeHtml(row.cidr)}</code></td><td>${escapeHtml(row.note || "")}</td><td>${escapeHtml(row.createdAt || "")}</td><td><button class="button danger" data-remove-ip-block="${row.id}">Remove</button></td></tr>`).join("") || `<tr><td colspan="4">No manual blocks.</td></tr>`;
+    $$("[data-remove-ip-block]").forEach((button) => button.addEventListener("click", async () => {
+      if (!confirm("Remove this IP/CIDR block?")) return;
+      try { await request(`/mbtiles/quota/blocks?id=${encodeURIComponent(button.dataset.removeIpBlock)}`, {method: "DELETE"}); await loadPanel("quota"); }
+      catch (error) { showError(error); }
+    }));
   } else if (name === "ua") {
+    const status = $("#incident-status").value || "all";
     const [blocks, incidents, toggle] = await Promise.all([
-      request("/ua-blocks"), request("/ua-incidents?limit=100"), request("/ua-blocks/toggle")
+      request("/ua-blocks"), request(`/ua-incidents?status=${encodeURIComponent(status)}&limit=100`), request("/ua-blocks/toggle")
     ]);
     $("#ua-toggle").checked = Boolean(toggle.enabled);
-    $("#ua-blocks").textContent = JSON.stringify(blocks, null, 2);
+    $("#ua-blocks-table").innerHTML = (blocks.blocks || []).map((row) => `<tr><td><code>${escapeHtml(row.pattern)}</code></td><td>${escapeHtml(row.note || "")}</td><td>${escapeHtml(row.createdAt || "")}</td><td><button class="button danger" data-remove-ua-block="${row.id}">Remove</button></td></tr>`).join("") || `<tr><td colspan="4">No blocked patterns.</td></tr>`;
+    $("#incident-counts").textContent = Object.entries(incidents.counts || {}).map(([key, value]) => `${key}: ${value}`).join(" · ");
     $("#incidents-table").innerHTML = incidents.incidents.map((row) => `<tr>
-      <td>${escapeHtml(row.createdAt)}</td><td>${escapeHtml(row.ip)}</td><td>${escapeHtml(row.userAgent)}</td>
+      <td>${escapeHtml(row.createdAt || "")}</td><td>${escapeHtml(row.ip)}</td><td>${escapeHtml(row.userAgent)}</td>
       <td>${escapeHtml(row.path)}</td><td>${escapeHtml(row.status)}</td>
-      <td><button class="button secondary" data-review="${row.id}">Review</button><button class="button danger" data-block="${row.id}">Block UA</button></td></tr>`).join("");
-    $$("[data-review]").forEach((button) => button.addEventListener("click", async () => {
-      try { await request("/ua-incidents", {method: "PATCH", body: {id: Number(button.dataset.review), status: "reviewed"}}); await loadPanel("ua"); }
+      <td class="row-actions"><button class="button secondary" data-incident-status="reviewed" data-id="${row.id}">Review</button>
+        <button class="button secondary" data-incident-status="ignored" data-id="${row.id}">Ignore</button>
+        <button class="button danger" data-block="${row.id}">Block UA</button>
+        <button class="button danger" data-delete-incident="${row.id}">Delete</button></td></tr>`).join("") || `<tr><td colspan="6">No incidents.</td></tr>`;
+    $$("[data-remove-ua-block]").forEach((button) => button.addEventListener("click", async () => {
+      if (!confirm("Remove this user-agent block?")) return;
+      try { await request(`/ua-blocks?id=${encodeURIComponent(button.dataset.removeUaBlock)}`, {method: "DELETE"}); await loadPanel("ua"); }
+      catch (error) { showError(error); }
+    }));
+    $$("[data-incident-status]").forEach((button) => button.addEventListener("click", async () => {
+      try { await request("/ua-incidents", {method: "PATCH", body: {id: Number(button.dataset.id), status: button.dataset.incidentStatus}}); await loadPanel("ua"); }
       catch (error) { showError(error); }
     }));
     $$("[data-block]").forEach((button) => button.addEventListener("click", async () => {
       try { await request("/ua-incidents", {method: "POST", body: {id: Number(button.dataset.block)}}); await loadPanel("ua"); }
       catch (error) { showError(error); }
     }));
-  }
+    $$("[data-delete-incident]").forEach((button) => button.addEventListener("click", async () => {
+      if (!confirm("Delete this incident?")) return;
+      try { await request(`/ua-incidents?id=${encodeURIComponent(button.dataset.deleteIncident)}`, {method: "DELETE"}); await loadPanel("ua"); }
+      catch (error) { showError(error); }
+    }));  } else if (name === "system") {
+    const [cache, seo, tile, wfs, stats, diag] = await Promise.all([
+      request("/cache"), request("/seo"), request("/mbtiles/bandwidth?period=daily&limit=30"),
+      request("/wfs/bandwidth?days=30"), request("/mbtiles/stats"), request("/mbtiles/bandwidth/diag")
+    ]);
+    $("#cache-summary").textContent = JSON.stringify(cache, null, 2);
+    $("#seo-settings").value = JSON.stringify(seo, null, 2);
+    $("#tile-statistics").textContent = JSON.stringify(tile, null, 2);
+    $("#wfs-statistics").textContent = JSON.stringify(wfs, null, 2);
+    $("#dataset-statistics").textContent = JSON.stringify(stats, null, 2);
+    $("#bandwidth-diagnostics").textContent = JSON.stringify(diag, null, 2);  }
+}
+
+function renderBans(targetId, bans, scope) {
+  $(`#${targetId}`).innerHTML = bans.map((row) => `<tr><td>${escapeHtml(row.ip)}</td><td>${escapeHtml(row.banType)}</td><td>${formatBytes(row.bytesUsed)}</td><td>${escapeHtml(row.expiresAt)}</td><td><button class="button danger" data-release-ban="${escapeHtml(row.ip)}" data-scope="${scope}">Release</button></td></tr>`).join("") || `<tr><td colspan="5">No active bans.</td></tr>`;
+  $$('[data-release-ban]', $(`#${targetId}`)).forEach((button) => button.addEventListener("click", async () => {
+    try {
+      const path = button.dataset.scope === "tile"
+        ? `/mbtiles/quota/bans/${encodeURIComponent(button.dataset.releaseBan)}`
+        : `/wfs/quota/bans?ip=${encodeURIComponent(button.dataset.releaseBan)}`;
+      await request(path, {method: "DELETE"});
+      notify("Ban released.");
+      await loadPanel("quota");
+    } catch (error) { showError(error); }
+  }));
+}
+
+function openDatasetEditor(row, endpoint) {
+  const creating = !row;
+  row ||= {};
+  const form = $("#dataset-edit-form");
+  form.dataset.endpoint = endpoint;
+  form.dataset.method = creating ? "POST" : "PATCH";
+  form.elements.id.readOnly = !creating;
+  form.elements.id.value = row.id || "";
+  form.elements.nameEn.value = row.nameEn || "";
+  form.elements.nameZh.value = row.nameZh || "";
+  form.elements.description.value = row.description || "";
+  form.elements.category.value = row.category || "";
+  form.elements.status.value = row.status || "active";
+  form.elements.sortOrder.value = Number(row.sortOrder || 0);
+  form.elements.isHidden.checked = Boolean(row.isHidden);
+  form.elements.isFeatured.checked = Boolean(row.isFeatured);
+  form.elements.wmtsEnabled.checked = Boolean(row.wmtsEnabled);
+  $("#dataset-edit-title").textContent = creating ? "Add dataset" : `Edit ${row.id}`;
+  $("#dataset-dialog").showModal();
+}
+
+function openWfsEditor(row) {
+  if (!row) return;
+  const form = $("#wfs-edit-form");
+  form.elements.id.value = row.id || "";
+  form.elements.typeName.value = row.typeName || "";
+  form.elements.titleEn.value = row.titleEn || "";
+  form.elements.titleZh.value = row.titleZh || "";
+  form.elements.abstract.value = row.abstract || "";
+  form.elements.category.value = row.category || "";
+  form.elements.color.value = row.color || "#2196f3";
+  form.elements.isActive.checked = Boolean(row.isActive);
+  $("#wfs-edit-title").textContent = `Edit ${row.titleEn || row.typeName || row.id}`;
+  $("#wfs-dialog").showModal();
+}
+
+function openSegmentManager(row) {
+  if (!row) return;
+  $("#segment-manager-title").textContent = `Manage ${row.id} segments`;
+  renderSegments(row);
+  $("#segments-dialog").showModal();
+}
+
+function renderSegments(row) {
+  const container = $("#segments-list");
+  const segments = row.segments || [];
+  container.innerHTML = segments.length ? segments.map((segment) => `<div class="segment-row" data-segment-row="${escapeHtml(segment.id)}">
+    <div><strong>${escapeHtml(segment.filename)}</strong><small>${formatBytes(segment.fileSize)} · ${Number(segment.tileCount || 0).toLocaleString()} tiles · ${segment.fileExists ? "file present" : "file missing"}</small></div>
+    <label>Min zoom<input data-segment-min type="number" min="0" max="30" value="${Number(segment.zoomMin)}"></label>
+    <label>Max zoom<input data-segment-max type="number" min="0" max="30" value="${Number(segment.zoomMax)}"></label>
+    <button class="button secondary" data-save-segment="${escapeHtml(segment.id)}">Save range</button>
+    <button class="button danger" data-remove-segment="${escapeHtml(segment.id)}" data-filename="${escapeHtml(segment.filename)}">Remove</button>
+  </div>`).join("") : "<p>No segments.</p>";
+  $$('[data-save-segment]', container).forEach((button) => button.addEventListener("click", async () => {
+    const item = button.closest("[data-segment-row]");
+    try {
+      await request("/mbtiles/segments", {method: "PATCH", body: {
+        id: button.dataset.saveSegment,
+        zoomMin: Number($("[data-segment-min]", item).value),
+        zoomMax: Number($("[data-segment-max]", item).value)
+      }});
+      notify("Segment zoom range saved.");
+      await refreshSegmentManager(row.id);
+    } catch (error) { showError(error); }
+  }));
+  $$('[data-remove-segment]', container).forEach((button) => button.addEventListener("click", async () => {
+    if (!confirm(`Remove segment ${button.dataset.filename}? Its file will be deleted if no other dataset uses it.`)) return;
+    try {
+      await request(`/mbtiles/segments?id=${encodeURIComponent(button.dataset.removeSegment)}`, {method: "DELETE"});
+      notify("Segment removed.");
+      await refreshSegmentManager(row.id);
+    } catch (error) { showError(error); }
+  }));
+}
+
+async function refreshSegmentManager(id) {
+  await loadPanel("mbtiles");
+  const updated = mbtilesRows.get(id);
+  if (updated) renderSegments(updated);
+  else $("#segments-dialog").close();
 }
 
 function setFormValues(form, values) {
@@ -225,6 +400,58 @@ function formatBytes(bytes) {
   while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
   return `${value.toFixed(1)} ${units[unit]}`;
 }
+
+$("#dataset-edit-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const body = {
+    id: form.elements.id.value,
+    nameEn: form.elements.nameEn.value.trim(),
+    nameZh: form.elements.nameZh.value.trim(),
+    description: form.elements.description.value.trim(),
+    category: form.elements.category.value.trim(),
+    status: form.elements.status.value.trim(),
+    sortOrder: Number(form.elements.sortOrder.value),
+    isHidden: form.elements.isHidden.checked,
+    isFeatured: form.elements.isFeatured.checked,
+    wmtsEnabled: form.elements.wmtsEnabled.checked
+  };
+  try {
+    await request(form.dataset.endpoint, {method: form.dataset.method || "PATCH", body});
+    $("#dataset-dialog").close();
+    notify(form.dataset.method === "POST" ? "Dataset created." : "Dataset details saved.");
+    await loadPanel($(".tab.active")?.dataset.panel || "datasets");
+  } catch (error) { showError(error); }
+});
+
+$("#dataset-edit-cancel").addEventListener("click", () => $("#dataset-dialog").close());
+$("#add-dataset").addEventListener("click", () => openDatasetEditor(null, "/datasets"));
+$("#segments-close").addEventListener("click", () => $("#segments-dialog").close());
+
+$("#wfs-sort").addEventListener("change", () => loadPanel("wfs").catch(showError));
+$("#wfs-filter-form").addEventListener("submit", (event) => { event.preventDefault(); loadPanel("wfs").catch(showError); });
+
+$("#wfs-edit-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    await request("/wfs/layers", {method: "PATCH", body: {
+      id: form.elements.id.value,
+      typeName: form.elements.typeName.value.trim(),
+      titleEn: form.elements.titleEn.value.trim(),
+      titleZh: form.elements.titleZh.value.trim(),
+      abstract: form.elements.abstract.value.trim(),
+      category: form.elements.category.value.trim(),
+      color: form.elements.color.value,
+      isActive: form.elements.isActive.checked
+    }});
+    $("#wfs-dialog").close();
+    notify("WFS layer details saved.");
+    await loadPanel("wfs");
+  } catch (error) { showError(error); }
+});
+
+$("#wfs-edit-cancel").addEventListener("click", () => $("#wfs-dialog").close());
 
 $("#tile-quota").addEventListener("submit", (event) => saveQuota(event, "/mbtiles/quota"));
 $("#wfs-quota").addEventListener("submit", (event) => saveQuota(event, "/wfs/quota"));
@@ -250,6 +477,18 @@ $("#ua-add").addEventListener("submit", async (event) => {
   catch (error) { showError(error); }
 });
 
+$("#incident-status").addEventListener("change", () => loadPanel("ua").catch(showError));
+
+$("#ip-block-add").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await request("/mbtiles/quota/blocks", {method: "POST", body: Object.fromEntries(new FormData(event.currentTarget).entries())});
+    event.currentTarget.reset();
+    notify("IP block added.");
+    await loadPanel("quota");
+  } catch (error) { showError(error); }
+});
+
 $("#upload-file").addEventListener("change", () => {
   const file = $("#upload-file").files[0];
   if (!file) return;
@@ -269,7 +508,12 @@ $("#upload-form").addEventListener("submit", async (event) => {
   try {
     const config = await request("/mbtiles/upload-config");
     const chunkSize = Number(config.chunkSizeBytes);
+    const maxUploadBytes = Number(config.maxSingleUploadBytes);
     if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) throw new Error("Server returned an invalid chunk size");
+    if (!Number.isSafeInteger(maxUploadBytes) || maxUploadBytes < 1) throw new Error("Server returned an invalid upload limit");
+    if (file.size > maxUploadBytes) {
+      throw new Error(`MBTiles file is ${formatBytes(file.size)}; the configured maximum is ${formatBytes(maxUploadBytes)}. Increase upload.max_single_upload_bytes in config.toml.`);
+    }
     const total = Math.ceil(file.size / chunkSize);
     status.textContent = `Uploading 0/${total} chunks…`;
     for (let index = 0; index < total; index++) {
@@ -307,25 +551,82 @@ $("#wfs-upload").addEventListener("submit", async (event) => {
   } catch (error) { showError(error); }
 });
 
-$("#catalogue-import").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const file = $("#catalogue-file").files[0];
-  if (!file) return;
-  try {
-    const content = JSON.parse(await file.text());
-    const result = await request("/csdi/catalogue-import", {method: "POST", body: content});
-    notify(`Catalogue import finished: ${JSON.stringify(result.result || result)}`);
-    await loadPanel("csdi");
-  } catch (error) { showError(error); }
-});
+async function showOrphans() {
+  const data = await request("/mbtiles/orphans");
+  $("#mbtiles-output").hidden = true;
+  $("#orphan-manager").hidden = false;
+  $("#orphan-files").innerHTML = (data.files || []).map((file) => `<tr><td><code>${escapeHtml(file.filename)}</code></td><td>${formatBytes(file.sizeBytes)}</td><td><button class="button danger" data-delete-orphan="${escapeHtml(file.filename)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="3">No orphan MBTiles files.</td></tr>`;
+  $("#orphan-chunks").innerHTML = (data.chunkDirs || []).map((chunk) => `<tr><td><code>${escapeHtml(chunk.uploadId)}</code></td><td>${chunk.parts}</td><td>${formatBytes(chunk.sizeBytes)}</td><td><button class="button danger" data-delete-chunk="${escapeHtml(chunk.uploadId)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="4">No incomplete chunks.</td></tr>`;
+  $("#orphan-total").textContent = `${(data.files || []).length} files, ${formatBytes(data.totalBytes || 0)}`;
+  $$("[data-delete-orphan]").forEach((button) => button.addEventListener("click", async () => {
+    if (!confirm(`Delete orphan file ${button.dataset.deleteOrphan}?`)) return;
+    await request(`/mbtiles/orphans?filename=${encodeURIComponent(button.dataset.deleteOrphan)}`, {method: "DELETE"});
+    await showOrphans();
+  }));
+  $$("[data-delete-chunk]").forEach((button) => button.addEventListener("click", async () => {
+    if (!confirm(`Delete incomplete upload ${button.dataset.deleteChunk}?`)) return;
+    await request(`/mbtiles/orphans?uploadId=${encodeURIComponent(button.dataset.deleteChunk)}`, {method: "DELETE"});
+    await showOrphans();
+  }));
+}
 
-$("#show-orphans").addEventListener("click", async () => {
-  try { $("#mbtiles-output").hidden = false; $("#mbtiles-output").textContent = JSON.stringify(await request("/mbtiles/orphans"), null, 2); }
+$("#show-orphans").addEventListener("click", () => showOrphans().catch(showError));
+$("#delete-all-orphans").addEventListener("click", async () => {
+  if (!confirm("Delete every orphan MBTiles file and incomplete upload?")) return;
+  try { await request("/mbtiles/orphans", {method: "DELETE"}); notify("Orphan storage cleaned."); await showOrphans(); }
   catch (error) { showError(error); }
 });
 
 $("#disk-usage").addEventListener("click", async () => {
-  try { $("#mbtiles-output").hidden = false; $("#mbtiles-output").textContent = JSON.stringify(await request("/disk-usage"), null, 2); }
+  try { $("#orphan-manager").hidden = true; $("#mbtiles-output").hidden = false; $("#mbtiles-output").textContent = JSON.stringify(await request("/disk-usage"), null, 2); }
+  catch (error) { showError(error); }
+});
+
+$("#password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (form.elements.newPassword.value !== form.elements.confirmPassword.value) return showError(new Error("New password confirmation does not match."));
+  try {
+    const result = await request("/auth/password", {method: "PUT", body: {currentPassword: form.elements.currentPassword.value, newPassword: form.elements.newPassword.value}});
+    sessionStorage.setItem(tokenKey, result.token);
+    form.reset();
+    notify("Admin password changed. Existing sessions were revoked.");
+    connectLive();
+  } catch (error) { showError(error); }
+});
+
+$("#seo-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await request("/seo", {method: "PUT", body: JSON.parse($("#seo-settings").value)});
+    notify("SEO settings saved.");
+  } catch (error) { showError(error); }
+});
+
+
+$("#clear-cache").addEventListener("click", async () => {
+  const name = $("#cache-name").value;
+  if (!confirm(`Clear the ${name} cache?`)) return;
+  try { await request(`/cache?name=${encodeURIComponent(name)}`, {method: "DELETE"}); notify("Cache cleared."); await loadPanel("system"); }
+  catch (error) { showError(error); }
+});
+$("#reload-runtime").addEventListener("click", async () => {
+  try { await request("/cache", {method: "PATCH"}); notify("Runtime configuration reloaded."); }
+  catch (error) { showError(error); }
+});
+$("#run-migrations").addEventListener("click", async () => {
+  if (!confirm("Run database migrations now?")) return;
+  try { const result = await request("/migrate", {method: "POST"}); notify(`Schema is at version ${result.schemaVersion}.`); }
+  catch (error) { showError(error); }
+});
+$("#run-rollup").addEventListener("click", async () => {
+  try { await request("/stats/rollup", {method: "POST"}); notify("Statistics rollup completed."); await loadPanel("system"); }
+  catch (error) { showError(error); }
+});
+$("#prune-logs").addEventListener("click", async () => {
+  const days = Number($("#retention-days").value);
+  if (!confirm(`Delete access logs older than ${days} days?`)) return;
+  try { const result = await request(`/mbtiles/bandwidth?days=${days}`, {method: "DELETE"}); notify(`Pruned ${result.tileRows} tile and ${result.wfsRows} WFS log rows.`); await loadPanel("system"); }
   catch (error) { showError(error); }
 });
 

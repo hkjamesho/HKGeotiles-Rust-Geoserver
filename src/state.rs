@@ -26,6 +26,7 @@ use crate::{
     mbtiles::MbtilesCache,
     quota::{Ban, BanType, BlockList, QuotaLimits, QuotaScope, QuotaTracker},
     stats,
+    tilepreload::TilePreloader,
     util::{now_ms, parse_sql_ts},
     wfs::spatial::SpatialCache,
 };
@@ -143,9 +144,9 @@ pub struct AppInner {
     pub logs: LogWriter,
     pub auth: AuthManager,
     pub spatial: SpatialCache,
+    pub tile_preloader: TilePreloader,
     /// `kind:ip:dataset` → expiry (Unix ms) for view/like de-duplication.
     pub engagement: DashMap<String, u64>,
-    pub http: reqwest::Client,
     uploads_in_progress: Mutex<HashSet<String>>,
     shutdown: watch::Sender<bool>,
     pub started_at: Instant,
@@ -199,9 +200,8 @@ impl AppState {
                 .map_err(|e| AppError::internal(format!("cannot create {}: {e}", dir.display())))?;
         }
         let db = Db::open(&config.storage.db_path)?;
-        let existing_password_hash = db.with_conn(|conn| {
-            db::get_setting(conn, SETTING_PASSWORD_HASH)
-        })?;
+        let existing_password_hash =
+            db.with_conn(|conn| db::get_setting(conn, SETTING_PASSWORD_HASH))?;
         if existing_password_hash
             .as_deref()
             .filter(|hash| !hash.trim().is_empty())
@@ -239,11 +239,6 @@ impl AppState {
         let (logs, logs_handle) = LogWriter::spawn(db.clone());
         let (live, _) = broadcast::channel(512);
         let (shutdown, _) = watch::channel(false);
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .user_agent(concat!("hkgeotiles-server/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(AppError::internal)?;
         let inner = AppInner {
             mbtiles: MbtilesCache::new(config.storage.mbtiles_dir.clone()),
             catalog: Catalog::new(db.clone(), config.storage.mbtiles_dir.clone()),
@@ -257,9 +252,9 @@ impl AppState {
                 config.auth.admin_password_hash.clone(),
                 config.auth.session_ttl_secs,
             ),
+            tile_preloader: TilePreloader::new(4),
             spatial: SpatialCache::default(),
             engagement: DashMap::new(),
-            http,
             uploads_in_progress: Mutex::new(HashSet::new()),
             shutdown,
             started_at: Instant::now(),
@@ -289,6 +284,15 @@ impl AppState {
         self.shutdown.subscribe()
     }
 
+    /// Drop open MBTiles handles for a replaced or removed file.
+    pub fn evict_tileset(&self, filename: &str) {
+        self.mbtiles.evict(filename);
+    }
+
+    /// Drop a WFS layer index.
+    pub fn forget_wfs_layer(&self, layer_id: &str) {
+        self.spatial.invalidate(layer_id);
+    }
     pub fn trigger_shutdown(&self) {
         let _ = self.shutdown.send(true);
     }
@@ -441,7 +445,7 @@ fn load_runtime_snapshot(conn: &mut rusqlite::Connection) -> AppResult<RuntimeSn
     })
 }
 
-/// Hourly stats rollup + log pruning, and 5-minute housekeeping of in-memory caches.
+/// Hourly stats rollup, log pruning, and runtime bookkeeping.
 async fn maintenance_loop(state: AppState) {
     let mut shutdown = state.shutdown_signal();
     let rollup_cfg = state.config.rollup.clone();

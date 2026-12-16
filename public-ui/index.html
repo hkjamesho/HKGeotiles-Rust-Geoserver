@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Live status and connection directory for HK GeoTiles map and feature services.">
+  <title>HK GeoTiles Operations</title>
+  <link rel="stylesheet" href="/public/style.css?v=3">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="HK GeoTiles home">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span>HK GeoTiles <small>Operations</small></span>
+    </a>
+    <div class="header-actions">
+      <span id="service-pill" class="status-pill pending"><span class="pulse"></span><span id="service-state">Checking</span></span>
+      <span id="updated-at" class="updated-at">Connecting to server</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="intro">
+      <div>
+        <p class="eyebrow">Map tile and feature infrastructure</p>
+        <h1>Hong Kong geospatial services, live.</h1>
+        <p class="lede">Monitor service health, inspect published layers, and copy ready-to-use OGC and tile endpoints.</p>
+      </div>
+      <div class="runtime-block">
+        <span>Server version</span>
+        <strong id="server-version">-</strong>
+        <span>Continuous uptime</span>
+        <strong id="uptime">-</strong>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="Server performance">
+      <article class="metric primary">
+        <span class="metric-label">Service state</span>
+        <div class="metric-line"><strong id="metric-status">-</strong><span class="signal-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
+        <p id="metric-status-detail">Waiting for health response</p>
+      </article>
+      <article class="metric">
+        <span class="metric-label">Requests served</span>
+        <strong id="metric-requests">-</strong>
+        <p><span id="metric-tile-requests">-</span> tile · <span id="metric-wfs-requests">-</span> WFS</p>
+      </article>
+      <article class="metric">
+        <span class="metric-label">Tile preload workers</span>
+        <strong id="metric-preload-workers">-</strong>
+        <p><span id="metric-preload-active">-</span> active · <span id="metric-preload-queued">-</span> queued</p>
+      </article>
+      <article class="metric">
+        <span class="metric-label">Available storage</span>
+        <strong id="metric-storage">-</strong>
+        <p id="metric-storage-detail">-</p>
+      </article>
+    </section>
+
+    <section class="section-grid">
+      <article class="panel inventory-panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">Published catalogue</p><h2>Tile datasets</h2></div>
+          <span id="dataset-count" class="count-badge">-</span>
+        </div>
+        <div id="datasets-list" class="dataset-list loading-list" aria-live="polite"><div class="skeleton"></div><div class="skeleton"></div></div>
+      </article>
+
+      <aside class="panel health-panel">
+        <div class="panel-heading"><div><p class="eyebrow">Capacity</p><h2>Service inventory</h2></div></div>
+        <dl class="inventory-stats">
+          <div><dt>Catalogue datasets</dt><dd id="stat-datasets">-</dd></div>
+          <div><dt>MBTiles segments</dt><dd id="stat-segments">-</dd></div>
+          <div><dt>Stored tiles</dt><dd id="stat-tiles">-</dd></div>
+          <div><dt>MBTiles storage</dt><dd id="stat-mbtiles-bytes">-</dd></div>
+          <div><dt>Active WFS layers</dt><dd id="stat-wfs-active">-</dd></div>
+          <div><dt>WFS features</dt><dd id="stat-features">-</dd></div>
+          <div><dt>Open MBTiles handles</dt><dd id="stat-open-files">-</dd></div>
+          <div><dt>Preload queue capacity</dt><dd id="stat-preload-capacity">-</dd></div>
+        </dl>
+        <div class="storage-track" aria-label="Storage use"><span id="storage-used"></span></div>
+        <p id="storage-caption" class="storage-caption">Calculating storage use</p>
+      </aside>
+    </section>
+
+    <section class="connections-section">
+      <div class="section-heading">
+        <div><p class="eyebrow">Connect a GIS client</p><h2>Service endpoints</h2></div>
+        <p>Click an address to copy it. WMTS and WFS are compatible with standard OGC clients.</p>
+      </div>
+      <div id="connections" class="connection-grid"></div>
+    </section>
+
+    <section class="data-grid">
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">Vector features</p><h2>WFS layers</h2></div><span id="wfs-count" class="count-badge">-</span></div>
+        <div id="wfs-list" class="wfs-list loading-list"><div class="skeleton"></div><div class="skeleton"></div></div>
+      </article>
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">Disk registry</p><h2>MBTiles files</h2></div><span id="file-count" class="count-badge">-</span></div>
+        <div id="mbtiles-list" class="file-list loading-list"><div class="skeleton"></div><div class="skeleton"></div></div>
+      </article>
+    </section>
+  </main>
+
+  <footer><span>HK GeoTiles OGC service</span><span id="footer-status">Monitoring live runtime status</span></footer>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/public/app.js?v=3" defer></script>
+</body>
+</html>

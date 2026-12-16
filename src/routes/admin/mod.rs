@@ -3,7 +3,6 @@
 
 mod auth;
 mod bandwidth;
-mod csdi;
 mod datasets;
 mod mbtiles;
 mod misc;
@@ -28,8 +27,6 @@ use crate::{
     util::is_valid_id,
 };
 
-const JSON_LIMIT: usize = 32 * 1024 * 1024;
-
 pub fn router(state: AppState) -> Router<AppState> {
     let upload_cfg = &state.config.upload;
     let single_limit = usize::try_from(upload_cfg.max_single_upload_bytes)
@@ -48,6 +45,7 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(datasets::list)
                 .post(datasets::create)
                 .put(datasets::upsert)
+                .patch(datasets::update)
                 .delete(datasets::remove),
         )
         .route(
@@ -124,24 +122,6 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/wfs/quota/bans",
             get(quota::wfs_bans).delete(quota::release_wfs_ban),
         )
-        // CSDI
-        .route(
-            "/csdi/layers",
-            get(csdi::list)
-                .post(csdi::create)
-                .patch(csdi::update)
-                .delete(csdi::remove),
-        )
-        .route(
-            "/csdi/catalogue-import",
-            post(csdi::catalogue_import).layer(DefaultBodyLimit::max(JSON_LIMIT)),
-        )
-        .route("/csdi/dedup", post(csdi::dedup))
-        .route("/csdi/probe-counts", post(csdi::probe_counts))
-        .route(
-            "/csdi/dept-visibility",
-            get(csdi::get_visibility).patch(csdi::patch_visibility),
-        )
         // User-agent blocking
         .route(
             "/ua-blocks",
@@ -177,6 +157,7 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/auth",
             get(auth::status).post(auth::login).delete(auth::logout),
         )
+        .route("/auth/setup", post(auth::setup_password))
         .merge(protected)
         .fallback(crate::middleware::not_found_fallback)
 }

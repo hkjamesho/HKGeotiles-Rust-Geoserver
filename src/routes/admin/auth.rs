@@ -37,6 +37,51 @@ pub struct LoginBody {
     password: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupPasswordBody {
+    password: String,
+    confirm_password: String,
+}
+
+pub async fn setup_password(
+    State(state): State<AppState>,
+    JsonBody(body): JsonBody<SetupPasswordBody>,
+) -> AppResult<Json<Value>> {
+    if state.auth.is_configured() {
+        return Err(AppError::bad_request(
+            "admin password is already configured",
+        ));
+    }
+    if body.password != body.confirm_password {
+        return Err(AppError::bad_request(
+            "password confirmation does not match",
+        ));
+    }
+    if body.password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(AppError::bad_request(format!(
+            "password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+
+    let password = body.password;
+    let hash = tokio::task::spawn_blocking(move || hash_password(&password)).await??;
+    state
+        .db
+        .call({
+            let stored = hash.clone();
+            move |conn| db::set_setting(conn, SETTING_PASSWORD_HASH, &stored)
+        })
+        .await?;
+    state.auth.set_password_hash(hash);
+
+    let token = state.auth.create_session();
+    Ok(Json(json!({
+        "token": token,
+        "expiresInSecs": state.auth.session_ttl().as_secs(),
+    })))
+}
+
 pub async fn login(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,

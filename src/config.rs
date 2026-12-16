@@ -104,12 +104,12 @@ pub struct QuotaDefaults {
 impl Default for QuotaDefaults {
     fn default() -> Self {
         Self {
-            hourly_limit_bytes: 536_870_912,
-            daily_limit_bytes: 10_737_418_240,
-            per_minute_limit: 60,
-            wfs_hourly_limit_bytes: 524_288_000,
-            wfs_daily_limit_bytes: 2_147_483_648,
-            wfs_per_minute_limit: 30,
+            hourly_limit_bytes: 0,
+            daily_limit_bytes: 0,
+            per_minute_limit: 0,
+            wfs_hourly_limit_bytes: 0,
+            wfs_daily_limit_bytes: 0,
+            wfs_per_minute_limit: 0,
         }
     }
 }

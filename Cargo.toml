@@ -1,6 +1,6 @@
 [package]
 name = "hkgeotiles-server"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 description = "Standalone MBTiles, WMTS and WFS server for HK GeoTiles with an embedded admin panel"
 
@@ -20,10 +20,10 @@ dashmap = "6"
 flate2 = "1"
 fs4 = "1"
 futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ipnet = "2"
 mime_guess = "2"
 quick-xml = "0.37"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rpassword = "7"
 rstar = "0.12"
 rusqlite = { version = "0.32", features = ["bundled"] }

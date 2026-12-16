@@ -442,6 +442,7 @@ pub struct CsdiLayer {
     pub service_url: String,
     pub service_type: String,
     pub category: String,
+    pub type_name: String,
     pub feature_count: Option<i64>,
     pub count_checked_at: Option<String>,
     pub is_active: bool,
@@ -451,7 +452,7 @@ pub struct CsdiLayer {
 }
 
 pub const CSDI_COLUMNS: &str = "id, source_id, dept, title_en, title_zh, description, service_url, \
-    service_type, category, feature_count, count_checked_at, is_active, sort_order, created_at, updated_at";
+    service_type, category, type_name, feature_count, count_checked_at, is_active, sort_order, created_at, updated_at";
 
 impl CsdiLayer {
     pub fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
@@ -465,12 +466,13 @@ impl CsdiLayer {
             service_url: row.get(6)?,
             service_type: row.get(7)?,
             category: row.get(8)?,
-            feature_count: row.get(9)?,
-            count_checked_at: row.get(10)?,
-            is_active: row.get(11)?,
-            sort_order: row.get(12)?,
-            created_at: row.get(13)?,
-            updated_at: row.get(14)?,
+            type_name: row.get(9)?,
+            feature_count: row.get(10)?,
+            count_checked_at: row.get(11)?,
+            is_active: row.get(12)?,
+            sort_order: row.get(13)?,
+            created_at: row.get(14)?,
+            updated_at: row.get(15)?,
         })
     }
 }
@@ -481,9 +483,26 @@ pub fn dept_visibility(conn: &Connection) -> AppResult<HashMap<String, bool>> {
         .unwrap_or_default())
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CsdiListQuery {
+    sort: Option<String>,
+    department: Option<String>,
+    category: Option<String>,
+}
+
 /// Active CSDI layers whose department is visible.
-pub async fn csdi_layers(State(state): State<AppState>) -> AppResult<Json<Vec<CsdiLayer>>> {
-    let layers = state
+pub async fn csdi_layers(
+    State(state): State<AppState>,
+    Query(query): Query<CsdiListQuery>,
+) -> AppResult<Json<Vec<CsdiLayer>>> {
+    let sort = query.sort.as_deref().unwrap_or("department");
+    if !matches!(sort, "department" | "category" | "name" | "order") {
+        return Err(AppError::bad_request(
+            "sort must be department, category, name, or order",
+        ));
+    }
+    let mut layers = state
         .db
         .call(|conn| {
             let visibility = dept_visibility(conn)?;
@@ -501,6 +520,32 @@ pub async fn csdi_layers(State(state): State<AppState>) -> AppResult<Json<Vec<Cs
             Ok(out)
         })
         .await?;
+    if let Some(department) = query.department.as_deref().filter(|value| !value.is_empty()) {
+        layers.retain(|layer| layer.dept.eq_ignore_ascii_case(department));
+    }
+    if let Some(category) = query.category.as_deref().filter(|value| !value.is_empty()) {
+        layers.retain(|layer| layer.category.eq_ignore_ascii_case(category));
+    }
+    match sort {
+        "category" => layers.sort_by_cached_key(|layer| {
+            (
+                layer.category.to_lowercase(),
+                layer.dept.to_lowercase(),
+                layer.sort_order,
+                layer.title_en.to_lowercase(),
+            )
+        }),
+        "name" => layers.sort_by_cached_key(|layer| layer.title_en.to_lowercase()),
+        "order" => layers.sort_by_key(|layer| layer.sort_order),
+        _ => layers.sort_by_cached_key(|layer| {
+            (
+                layer.dept.to_lowercase(),
+                layer.category.to_lowercase(),
+                layer.sort_order,
+                layer.title_en.to_lowercase(),
+            )
+        }),
+    }
     Ok(Json(layers))
 }
 

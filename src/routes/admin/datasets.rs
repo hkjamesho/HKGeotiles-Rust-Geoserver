@@ -143,6 +143,14 @@ pub async fn create(
     save(&state, body, SaveMode::Create).await
 }
 
+/// Update metadata for an existing dataset.
+pub async fn update(
+    State(state): State<AppState>,
+    JsonBody(body): JsonBody<Map<String, Value>>,
+) -> AppResult<Json<Value>> {
+    update_existing(&state, body).await
+}
+
 /// Update an existing dataset, or create it when the id is new.
 pub async fn upsert(
     State(state): State<AppState>,

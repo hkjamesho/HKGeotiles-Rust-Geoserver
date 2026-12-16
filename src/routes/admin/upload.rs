@@ -336,9 +336,10 @@ pub async fn assemble(
         bytes
     };
     if required_space > state.config.upload.max_single_upload_bytes {
-        return Err(AppError::PayloadTooLarge(
-            "assembled upload exceeds the configured maximum".to_owned(),
-        ));
+        return Err(AppError::PayloadTooLarge(format!(
+            "assembled upload is {} bytes; the configured maximum is {} bytes",
+            required_space, state.config.upload.max_single_upload_bytes
+        )));
     }
     let available = fs4::available_space(&dir).map_err(|error| {
         AppError::internal(format!("cannot determine free disk space: {error}"))
@@ -450,7 +451,7 @@ async fn finish_upload(state: &AppState, temp: PathBuf, spec: UploadSpec) -> App
     let old_destination_exists = tokio::fs::try_exists(&destination).await?;
     let backup = old_destination_exists
         .then(|| temp_path(destination.parent().unwrap_or_else(|| Path::new("."))));
-    state.mbtiles.evict(&file_name);
+    state.evict_tileset(&file_name);
     if let Some(backup) = &backup {
         tokio::fs::rename(&destination, backup).await?;
     }
@@ -477,6 +478,7 @@ async fn finish_upload(state: &AppState, temp: PathBuf, spec: UploadSpec) -> App
                     &dataset_id_db,
                     &[
                         ("source_type", SqlValue::Text("mbtiles".to_owned())),
+                        ("wmts_enabled", SqlValue::Integer(1)),
                         ("status", SqlValue::Text("available".to_owned())),
                         ("format", SqlValue::Text(format)),
                         ("zoom_min", SqlValue::Integer(min as i64)),
@@ -485,8 +487,8 @@ async fn finish_upload(state: &AppState, temp: PathBuf, spec: UploadSpec) -> App
                 )?;
             } else {
                 tx.execute(
-                    "UPDATE datasets SET source_type = 'mbtiles', status = 'available',
-                     updated_at = datetime('now') WHERE id = ?1",
+                    "UPDATE datasets SET source_type = 'mbtiles', wmts_enabled = 1,
+                     status = 'available', updated_at = datetime('now') WHERE id = ?1",
                     [&dataset_id_db],
                 )?;
             }
@@ -527,7 +529,7 @@ async fn finish_upload(state: &AppState, temp: PathBuf, spec: UploadSpec) -> App
             {
                 tracing::error!(%restore_error, filename = %file_name, "failed to restore MBTiles backup after registration failure");
             }
-            state.mbtiles.evict(&file_name);
+            state.evict_tileset(&file_name);
             return Err(error);
         }
     };

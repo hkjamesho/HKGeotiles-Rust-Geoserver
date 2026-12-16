@@ -44,7 +44,6 @@ async fn run() -> Result<(), String> {
     let config = Config::load(config_path.as_ref())?;
     match command.as_deref().unwrap_or("serve") {
         "serve" => {
-            ensure_admin_password_at_startup(&config)?;
             hkgeotiles_server::serve(config, shutdown_signal())
                 .await
                 .map_err(|e| format!("server failed: {e}"))
@@ -83,33 +82,6 @@ async fn run() -> Result<(), String> {
             "unknown command `{other}`; expected serve, hash-password, set-admin-password, or migrate"
         )),
     }
-}
-
-fn ensure_admin_password_at_startup(config: &Config) -> Result<(), String> {
-    if config.auth.admin_password_hash.is_some() {
-        return Ok(());
-    }
-
-    let db = Db::open(&config.storage.db_path).map_err(|e| e.to_string())?;
-    let existing = db
-        .with_conn(|conn| db::get_setting(conn, SETTING_PASSWORD_HASH))
-        .map_err(|e| e.to_string())?
-        .filter(|hash| !hash.trim().is_empty());
-    if existing.is_some() {
-        return Ok(());
-    }
-
-    println!("No admin password is configured.");
-    let password = prompt_password()?;
-    let hash = hash_password_sync(&password)?;
-    db.with_conn(|conn| db::set_setting(conn, SETTING_PASSWORD_HASH, &hash))
-        .map_err(|e| e.to_string())?;
-    println!("Admin password stored in {}", config.storage.db_path.display());
-    Ok(())
-}
-
-fn hash_password_sync(password: &str) -> Result<String, String> {
-    hash_password(password).map_err(|e| e.to_string())
 }
 
 fn prompt_password() -> Result<String, String> {

@@ -10,7 +10,7 @@ use axum::{
     extract::{FromRequest, Request, State},
     http::{HeaderMap, HeaderValue, Method, header},
     middleware::from_fn_with_state,
-    response::{Html, IntoResponse, Redirect, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::get,
 };
 use serde::de::DeserializeOwned;
@@ -26,8 +26,8 @@ use crate::{
     logwriter::LogEvent,
     middleware,
     quota::{Decision, QuotaScope},
-    state::{AppState, SETTING_SEO},
-    util::{now_ms, xml_escape},
+    state::AppState,
+    util::now_ms,
     wfs, wmts,
 };
 
@@ -57,6 +57,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/datasets/featured", get(datasets::featured))
         .route("/api/datasets/view", axum::routing::post(datasets::view))
         .route("/api/datasets/like", axum::routing::post(datasets::like))
+        .route("/api/status", get(status))
         .route("/api/mbtiles/index", get(datasets::mbtiles_index))
         .route(
             "/api/mbtiles/tilejson/{dataset_id}",
@@ -67,7 +68,8 @@ pub fn router(state: AppState) -> Router {
         .layer(cors);
 
     Router::new()
-        .route("/", get(landing))
+        .route("/", get(crate::public_ui::index))
+        .route("/public/{*path}", get(crate::public_ui::asset))
         .route("/health", get(health))
         .merge(public)
         .nest("/api/admin", admin::router(state.clone()))
@@ -103,40 +105,68 @@ async fn health(State(state): State<AppState>) -> Response {
     }
 }
 
-async fn landing(State(state): State<AppState>) -> Response {
-    let seo = state
+async fn status(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+    let open_mbtiles = state.mbtiles.open_count();
+    let (preload_workers, preload_active, preload_queued, preload_capacity) =
+        state.tile_preloader.stats();
+    let uptime_secs = state.started_at.elapsed().as_secs();
+    let mbtiles_dir = state.config.storage.mbtiles_dir.clone();
+    let files = tokio::task::spawn_blocking({
+        let mbtiles_dir = mbtiles_dir.clone();
+        move || datasets::list_mbtiles_files(&mbtiles_dir)
+    })
+    .await??;
+    let metrics = state
         .db
-        .call(|conn| crate::db::get_setting(conn, SETTING_SEO))
-        .await
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .unwrap_or_default();
-    let text = |key: &str, fallback: &str| {
-        xml_escape(
-            seo.get(key)
-                .and_then(|v| v.as_str())
-                .filter(|v| !v.is_empty())
-                .unwrap_or(fallback),
-        )
-    };
-    let title = text("siteTitle", &state.config.ogc.service_title);
-    let description = text("siteDescription", &state.config.ogc.service_abstract);
-    Html(format!(
-        r#"<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title}</title><meta name="description" content="{description}">
-<style>body{{font-family:system-ui,sans-serif;max-width:46rem;margin:3rem auto;padding:0 1rem;line-height:1.5;color:#1f2933}}code{{background:#f1f5f9;padding:.1rem .3rem;border-radius:4px}}</style>
-</head><body><h1>{title}</h1><p>{description}</p>
-<ul>
-<li>Datasets: <a href="/api/datasets"><code>/api/datasets</code></a></li>
-<li>XYZ tiles: <code>/api/tiles/dataset/&lt;datasetId&gt;/{{z}}/{{x}}/{{y}}</code></li>
-<li>WMTS: <a href="/api/wmts?SERVICE=WMTS&amp;REQUEST=GetCapabilities"><code>/api/wmts?SERVICE=WMTS&amp;REQUEST=GetCapabilities</code></a></li>
-<li>WFS: <a href="/api/wfs?SERVICE=WFS&amp;REQUEST=GetCapabilities"><code>/api/wfs?SERVICE=WFS&amp;REQUEST=GetCapabilities</code></a></li>
-<li>Admin panel: <a href="/admin/"><code>/admin/</code></a></li>
-</ul></body></html>"#
-    ))
-    .into_response()
+        .call(|conn| {
+            let scalar = |sql: &str| -> rusqlite::Result<i64> {
+                conn.query_row(sql, [], |row| row.get(0))
+            };
+            Ok((
+                scalar("SELECT COUNT(*) FROM datasets")?,
+                scalar("SELECT COUNT(*) FROM datasets WHERE is_hidden = 0 AND (wmts_enabled = 1 OR source_type = 'mbtiles')")?,
+                scalar("SELECT COUNT(*) FROM dataset_mbtiles")?,
+                scalar("SELECT COALESCE(SUM(tile_count), 0) FROM dataset_mbtiles")?,
+                scalar("SELECT COUNT(*) FROM wfs_layers")?,
+                scalar("SELECT COUNT(*) FROM wfs_layers WHERE is_active = 1")?,
+                scalar("SELECT COALESCE(SUM(feature_count), 0) FROM wfs_layers")?,
+                scalar("SELECT COUNT(*) FROM tile_access_log")?,
+                scalar("SELECT COALESCE(SUM(bytes), 0) FROM tile_access_log")?,
+                scalar("SELECT COUNT(*) FROM wfs_access_log")?,
+                scalar("SELECT COALESCE(SUM(bytes), 0) FROM wfs_access_log")?,
+            ))
+        })
+        .await?;
+    Ok(Json(json!({
+        "status": "operational",
+        "version": env!("CARGO_PKG_VERSION"),
+        "uptimeSecs": uptime_secs,
+        "datasets": {"total": metrics.0, "published": metrics.1},
+        "mbtiles": {
+            "segments": metrics.2,
+            "tiles": metrics.3,
+            "files": files.len(),
+            "bytes": files.iter().map(|file| file.size_bytes).sum::<u64>(),
+            "openFiles": open_mbtiles
+        },
+        "wfs": {"layers": metrics.4, "activeLayers": metrics.5, "features": metrics.6},
+        "requests": {
+            "tiles": metrics.7,
+            "tileBytes": metrics.8,
+            "wfs": metrics.9,
+            "wfsBytes": metrics.10
+        },
+        "preload": {
+            "workers": preload_workers,
+            "active": preload_active,
+            "queued": preload_queued,
+            "capacity": preload_capacity
+        },
+        "storage": {
+            "availableBytes": fs4::available_space(&mbtiles_dir).ok(),
+            "totalBytes": fs4::total_space(&mbtiles_dir).ok()
+        }
+    })))
 }
 
 /// Apply manual blocks and the scope's quota to one request; persists new bans asynchronously.

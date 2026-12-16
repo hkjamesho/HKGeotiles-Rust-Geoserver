@@ -31,16 +31,41 @@ const WFS_FIELDS: &[patch::Field] = &[
     field("isActive", "is_active", FieldKind::Bool),
 ];
 
-pub async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<WfsLayer>>> {
-    Ok(Json(
-        state
-            .db
-            .call(|conn| query_layers(conn, "ORDER BY created_at DESC, type_name COLLATE NOCASE"))
-            .await?,
-    ))
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ListQuery {
+    sort: Option<String>,
+    category: Option<String>,
 }
 
-fn valid_type_name(value: &str) -> bool {
+pub async fn list(
+    State(state): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> AppResult<Json<Vec<WfsLayer>>> {
+    let sort = query.sort.as_deref().unwrap_or("category");
+    if !matches!(sort, "category" | "name" | "recent") {
+        return Err(AppError::bad_request(
+            "sort must be category, name, or recent",
+        ));
+    }
+    let mut layers = state
+        .db
+        .call(|conn| query_layers(conn, "ORDER BY created_at DESC, type_name COLLATE NOCASE"))
+        .await?;
+    if let Some(category) = query.category.as_deref().filter(|value| !value.is_empty()) {
+        layers.retain(|layer| layer.category.eq_ignore_ascii_case(category));
+    }
+    match sort {
+        "name" => layers.sort_by_cached_key(|layer| layer.title_en.to_lowercase()),
+        "category" => layers.sort_by_cached_key(|layer| {
+            (layer.category.to_lowercase(), layer.title_en.to_lowercase())
+        }),
+        _ => layers.sort_by_cached_key(|layer| std::cmp::Reverse(layer.created_at.clone())),
+    }
+    Ok(Json(layers))
+}
+
+pub(super) fn valid_type_name(value: &str) -> bool {
     value.len() <= 64
         && !value.is_empty()
         && value.chars().enumerate().all(|(i, c)| {
@@ -210,7 +235,7 @@ pub async fn upload(
     match result {
         Ok(old) => {
             if let Some((old_id, old_filename)) = old {
-                state.spatial.invalidate(&old_id);
+                state.forget_wfs_layer(&old_id);
                 if is_valid_geojson_filename(&old_filename) && old_filename != filename {
                     let _ =
                         tokio::fs::remove_file(state.config.storage.geojson_dir.join(old_filename))
@@ -254,7 +279,7 @@ pub async fn update(
     if changed == 0 {
         return Err(AppError::not_found("WFS layer not found"));
     }
-    state.spatial.invalidate(&id);
+    state.forget_wfs_layer(&id);
     Ok(Json(json!({"ok": true, "id": id})))
 }
 
@@ -287,17 +312,13 @@ pub async fn remove(
         })
         .await?
         .ok_or_else(|| AppError::not_found("WFS layer not found"))?;
-    state.spatial.invalidate(&id);
+    state.forget_wfs_layer(&id);
     if is_valid_geojson_filename(&layer.1) {
-        tokio::fs::remove_file(state.config.storage.geojson_dir.join(&layer.1))
-            .await
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    AppError::not_found("layer file was already missing")
-                } else {
-                    e.into()
-                }
-            })?;
+        match tokio::fs::remove_file(state.config.storage.geojson_dir.join(&layer.1)).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(ok())
 }

@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -80,11 +80,22 @@ impl TileMeta {
 }
 
 /// An open MBTiles file: a small pool of read-only connections with cached prepared statements.
+/// Inclusive XYZ tile envelope for one zoom, derived from stored TMS rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZoomExtent {
+    pub zoom: u32,
+    pub min_col: u32,
+    pub max_col: u32,
+    pub min_row: u32,
+    pub max_row: u32,
+}
+
 pub struct TileSource {
     pub filename: String,
     pub meta: TileMeta,
     pub file_size: u64,
     pool: SqlitePool,
+    extents: OnceLock<Vec<ZoomExtent>>,
 }
 
 impl TileSource {
@@ -105,7 +116,18 @@ impl TileSource {
             meta,
             file_size,
             pool,
+            extents: OnceLock::new(),
         })
+    }
+
+    /// Per-zoom XYZ bounds of tiles that actually exist. Cached after the first scan.
+    pub fn zoom_extents(&self) -> AppResult<Vec<ZoomExtent>> {
+        if let Some(extents) = self.extents.get() {
+            return Ok(extents.clone());
+        }
+        let conn = self.pool.get()?;
+        let extents = read_zoom_extents(&conn)?;
+        Ok(self.extents.get_or_init(|| extents).clone())
     }
 
     /// Blocking lookup of one tile by TMS coordinates.
@@ -151,6 +173,48 @@ pub fn validate_schema(conn: &Connection) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub fn read_zoom_extents(conn: &Connection) -> AppResult<Vec<ZoomExtent>> {
+    let mut stmt = conn.prepare(
+        "SELECT zoom_level, MIN(tile_column), MAX(tile_column), MIN(tile_row), MAX(tile_row)
+         FROM tiles GROUP BY zoom_level",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, i64>(4)?,
+        ))
+    })?;
+    let mut extents = Vec::new();
+    for row in rows {
+        let (zoom, min_col, max_col, min_tms, max_tms) = row?;
+        let (Ok(zoom), Ok(min_col), Ok(max_col), Ok(min_tms), Ok(max_tms)) = (
+            u32::try_from(zoom),
+            u32::try_from(min_col),
+            u32::try_from(max_col),
+            u32::try_from(min_tms),
+            u32::try_from(max_tms),
+        ) else {
+            continue;
+        };
+        if zoom > 30 {
+            continue;
+        }
+        let span = (1u32 << zoom).saturating_sub(1);
+        extents.push(ZoomExtent {
+            zoom,
+            min_col,
+            max_col,
+            min_row: span.saturating_sub(max_tms),
+            max_row: span.saturating_sub(min_tms),
+        });
+    }
+    extents.sort_by_key(|extent| extent.zoom);
+    Ok(extents)
 }
 
 pub fn read_metadata(conn: &Connection) -> AppResult<HashMap<String, String>> {
@@ -254,6 +318,14 @@ impl MbtilesCache {
         Ok(Some((source, data)))
     }
 
+    pub async fn zoom_extents(&self, filename: &str) -> AppResult<Option<Vec<ZoomExtent>>> {
+        let Some(source) = self.get(filename).await? else {
+            return Ok(None);
+        };
+        let extents = tokio::task::spawn_blocking(move || source.zoom_extents()).await??;
+        Ok(Some(extents))
+    }
+
     /// Drop cached handles for a file that was replaced or deleted.
     pub fn evict(&self, filename: &str) {
         self.sources.remove(filename);
@@ -352,13 +424,29 @@ pub const CACHE_EMPTY: &str = "public, max-age=3600";
 
 /// Build the HTTP response for tile bytes. Returns the response and the number of body bytes.
 pub fn tile_response(data: Vec<u8>, request_headers: &HeaderMap) -> (Response, u64) {
+    tile_response_with(data, request_headers, false)
+}
+
+/// `generated` uses a shorter HTTP cache lifetime.
+pub fn tile_response_with(
+    data: Vec<u8>,
+    request_headers: &HeaderMap,
+    generated: bool,
+) -> (Response, u64) {
     let format = TileFormat::detect(&data);
     let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static(format.content_type()),
     );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(CACHE_HIT));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(if generated {
+            "public, max-age=3600"
+        } else {
+            CACHE_HIT
+        }),
+    );
     let body = match format {
         TileFormat::PbfGzip => {
             headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
@@ -371,6 +459,13 @@ pub fn tile_response(data: Vec<u8>, request_headers: &HeaderMap) -> (Response, u
         }
         _ => data,
     };
+    let etag = crate::tilepreload::etag_for(&body);
+    if let Ok(value) = HeaderValue::from_str(&etag) {
+        headers.insert(header::ETAG, value);
+    }
+    if crate::tilepreload::not_modified(request_headers, &etag) {
+        return ((StatusCode::NOT_MODIFIED, headers).into_response(), 0);
+    }
     let bytes = body.len() as u64;
     (
         (StatusCode::OK, headers, Body::from(body)).into_response(),
@@ -510,6 +605,15 @@ mod tests {
         let (response, bytes) = tile_response(gz.clone(), &accepts);
         assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
         assert_eq!(bytes, gz.len() as u64);
+
+        let mut revalidate = accepts.clone();
+        revalidate.insert(
+            header::IF_NONE_MATCH,
+            response.headers()[header::ETAG].clone(),
+        );
+        let (response, bytes) = tile_response(gz, &revalidate);
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(bytes, 0);
     }
 
     #[tokio::test]
@@ -520,6 +624,16 @@ mod tests {
         let (source, data) = cache.tile("a.mbtiles", 1, 0, 1).await.unwrap().unwrap();
         assert_eq!(data.as_deref(), Some(PNG));
         assert_eq!(source.meta.bounds, Some([113.8, 22.1, 114.5, 22.6]));
+        assert_eq!(
+            cache.zoom_extents("a.mbtiles").await.unwrap().unwrap(),
+            vec![ZoomExtent {
+                zoom: 1,
+                min_col: 0,
+                max_col: 0,
+                min_row: 0,
+                max_row: 0,
+            }]
+        );
         assert!(
             cache
                 .tile("a.mbtiles", 1, 0, 0)

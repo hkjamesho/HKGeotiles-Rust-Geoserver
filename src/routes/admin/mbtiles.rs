@@ -133,7 +133,7 @@ fn referenced_files(conn: &Connection) -> AppResult<Vec<String>> {
 /// Evict open handles before removing the file, including SQLite sidecars.
 pub async fn delete_mbtiles_file(state: &AppState, filename: &str) -> AppResult<bool> {
     let path = state.mbtiles.path_for(filename)?;
-    state.mbtiles.evict(filename);
+    state.evict_tileset(filename);
     tokio::task::spawn_blocking(move || {
         for suffix in ["-wal", "-shm", "-journal"] {
             let mut sidecar = path.as_os_str().to_owned();
@@ -203,7 +203,7 @@ pub async fn remove(
                 deleted.push(filename);
             }
         } else {
-            state.mbtiles.evict(&filename);
+            state.evict_tileset(&filename);
         }
     }
     Ok(Json(json!({"ok": true, "id": id, "deletedFiles": deleted})))
@@ -484,7 +484,7 @@ pub async fn delete_segment(
     let file_deleted = if delete_file && !still_used && is_valid_mbtiles_filename(&filename) {
         delete_mbtiles_file(&state, &filename).await?
     } else {
-        state.mbtiles.evict(&filename);
+        state.evict_tileset(&filename);
         false
     };
     Ok(Json(
