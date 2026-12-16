@@ -1,16 +1,25 @@
 # HK GeoTiles Rust Geoserver
 
-Standalone Axum server for MBTiles, OGC WMTS 1.0 and WFS 2.0, with a SQLite
-catalogue and an embedded administrator interface. The server stores its
-application database, uploaded MBTiles and WFS GeoJSON in configurable local
-directories; it does not require MySQL or Node.js.
+Version 1.1.1. Standalone Axum server for MBTiles, OGC WMTS 1.0 and WFS 2.0,
+with a SQLite catalogue, an embedded public operations page, and an embedded
+administrator interface. The server stores its application database, uploaded
+MBTiles and WFS GeoJSON in configurable local directories. It does not require
+MySQL or Node.js.
+
+`/` is the public operations page. It shows live health, published datasets,
+WFS layers, MBTiles files, and copyable service addresses. It does not link to
+the administrator. `/admin/` is the administrator application.
+
+Local data under `private/` and the host `config.toml` are runtime files.
+They are not part of the published source tree.
 
 ## Install
 
 Prebuilt binaries are published for Linux (x86_64/aarch64, glibc), macOS
-(Apple silicon/Intel) and Windows (x64) when a `v*` tag is pushed. The
-installers verify the SHA-256 checksum, write a starter config with absolute
-paths, and prompt for the admin password.
+(Apple silicon/Intel) and Windows (x64) when a `v*` tag is pushed. The tag
+must match `version` in `Cargo.toml` (`v1.1.1` for this tree). The installers
+verify the SHA-256 checksum, write a starter config with absolute paths, and
+prompt for the admin password.
 
 **Linux / macOS** (run with `sudo sh` on Linux for a system install with a
 dedicated `hkgeotiles` user; otherwise it installs per user):
@@ -36,7 +45,7 @@ irm https://raw.githubusercontent.com/hkjamesho/HKGeotiles-Rust-Geoserver/main/i
 | Data | `/var/lib/hkgeotiles` | `~/.local/share/hkgeotiles` | `…/HKGeoTiles/data` | `%ProgramData%\HKGeoTiles` / `%LOCALAPPDATA%\HKGeoTiles` |
 | Service | systemd unit | systemd `--user` | launchd LaunchAgent | startup task (SYSTEM) / logon Run entry |
 
-Options: `--version v1.1.0` / `-Version`, `--service` / `-Service`,
+Options: `--version v1.1.1` / `-Version`, `--service` / `-Service`,
 `--from-source` / `-FromSource` (needs Rust), `--port`, `--host`,
 `--no-password` / `-NoPassword`, `--prefix` / `-InstallDir`, and
 `--uninstall [--purge]` / `-Uninstall [-Purge]`. Re-running the installer
@@ -44,7 +53,7 @@ upgrades the binary, keeps the config and database, and restarts a running
 service. Both scripts are plain text; read them before piping to a shell.
 
 Releases are built by `.github/workflows/release.yml`: bump `version` in
-`Cargo.toml`, then push a matching tag (`git tag v1.1.0 && git push origin v1.1.0`).
+`Cargo.toml`, then push a matching tag (`git tag v1.1.1 && git push origin v1.1.1`).
 
 ## Build and run
 
@@ -59,11 +68,13 @@ The default listener is `0.0.0.0:3000`. Copy
 paths and network options for the host. `HOST`, `PORT`, `TRUST_PROXY`,
 `PUBLIC_URL`, `MBTILES_DIR`, `GEOJSON_DIR`, `CHUNKS_DIR`, `DB_PATH`, and
 `ADMIN_PASSWORD_HASH` environment variables override the matching settings.
-`ADMIN_PASSWORD` can bootstrap a first-run credential, but it is hashed immediately
-and only the bcrypt hash is stored in SQLite. `ADMIN_PASSWORD_HASH` takes precedence
-for bootstrap. SQLite migrations run at startup.
+`ADMIN_PASSWORD` can bootstrap a first-run credential, but it is hashed
+immediately and only the bcrypt hash is stored in SQLite.
+`ADMIN_PASSWORD_HASH` takes precedence for bootstrap. SQLite migrations run at
+startup.
 
-Set the administrator password interactively before exposing the service:
+If no administrator password is stored, the admin sign-in page offers to
+create one. It can also be set before exposing the service:
 
 ```sh
 ./target/release/hkgeotiles-server --config config.toml set-admin-password
@@ -72,26 +83,54 @@ Set the administrator password interactively before exposing the service:
 The password is bcrypt-hashed and stored in the application database. The
 `hash-password` command prints a bcrypt hash for use in a protected config
 management system; `migrate` applies pending schema migrations. Passwords must
-be at least 10 characters. `RUST_LOG` controls tracing output.
+be at least 10 characters. Sessions last 12 hours by default
+(`auth.session_ttl_secs`). `RUST_LOG` controls tracing output.
 
 For systemd deployments, see [`deploy/hkgeotiles.service`](deploy/hkgeotiles.service).
 Run the binary as an unprivileged user and ensure its data directories are
 writable by that account.
 
+A local release archive for the current host can be built with
+`deploy/package.sh` after `cargo build --release --locked`.
+
+## Interfaces
+
+The public page at `/` refreshes server status, catalogue counts, preload
+activity, and storage. Service addresses copy on click. They do not navigate,
+and the page does not mention `/admin`.
+
+The administrator application at `/admin/` has these sections:
+
+| Section | What it manages |
+|---|---|
+| Overview | Catalogue counts, uptime, log writer, and live user-agent events |
+| Datasets | Public catalogue metadata, visibility, featured flag, and WMTS enablement |
+| MBTiles | Segments, chunked upload, orphan files, and disk usage |
+| WFS | GeoJSON layer upload, metadata, and publication |
+| Quotas | Tile and WFS byte/request limits, CIDR blocks, and bans |
+| UA incidents | User-agent patterns, the blocking switch, and incident review |
+| System | Password, SEO JSON, cache reload, migrations, rollup, and log pruning |
+
+There is no CSDI management screen. Existing CSDI catalogue rows remain
+readable at `GET /api/csdi/layers`, filtered by the stored
+`csdi_dept_visibility` setting.
+
 ## Services
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/health` | Readiness check, including the SQLite connection |
+| GET | `/` | Public operations page |
+| GET | `/health` | Readiness check, including SQLite, version, and uptime |
+| GET | `/api/status` | Public runtime counts: datasets, tiles, WFS, preload, and storage |
 | GET | `/api/tiles/{filename}/{z}/{x}/{y}` | XYZ tile from a named MBTiles file |
 | GET | `/api/tiles/dataset/{dataset_id}/{z}/{x}/{y}` | Tile from the matching dataset zoom segment |
 | GET | `/api/datasets` | Public, non-hidden catalogue |
-| GET | `/api/datasets/available` | Public MBTiles datasets and segments |
-| GET | `/api/datasets/featured` | Public featured datasets |
+| GET | `/api/datasets/available` | Public MBTiles datasets, segments, and ready-to-use URLs |
+| GET | `/api/datasets/featured` | Public featured datasets, ordered by `featured_order` |
 | POST | `/api/datasets/view`, `/api/datasets/like` | Increment engagement counts |
 | GET | `/api/mbtiles/index` | Files present in MBTiles storage |
 | GET | `/api/mbtiles/tilejson/{dataset_id}` | TileJSON for a dataset |
-| GET | `/api/csdi/layers` | Active CSDI catalogue entries |
+| GET | `/api/csdi/layers` | Active CSDI catalogue entries already stored in SQLite |
 | GET | `/api/geojson?file=...` | Publicly serve a safe stored GeoJSON file |
 | GET | `/api/wmts` | WMTS capabilities or KVP GetTile |
 | GET | `/api/wmts/{layer}/{matrix}/{row}/{col}[.ext]` | WMTS REST tile; extension is optional |
@@ -101,7 +140,9 @@ writable by that account.
 
 Tile coordinates in requests are XYZ and are flipped to TMS for MBTiles lookup.
 Tile responses are content-sniffed, cached for one day, and return `204` for
-empty tiles. Vector tile gzip encoding is negotiated with the client.
+empty tiles. Vector tile gzip encoding is negotiated with the client. Dataset
+tile requests also schedule a small in-memory preload of nearby tiles. That
+preload is not a disk tile cache.
 
 ### QGIS WMTS
 
@@ -119,12 +160,14 @@ are reachable from QGIS.
 
 ### Administrator API
 
-All `/api/admin/*` routes except `/api/admin/auth` require
-`Authorization: Bearer <session-token-or-admin-password>`. Login with
+All `/api/admin/*` routes except `/api/admin/auth` and `/api/admin/auth/setup`
+require `Authorization: Bearer <session-token-or-admin-password>`. Login with
 `POST /api/admin/auth` and `{ "password": "…" }`; the response contains a
-session token. The live event stream accepts that session token through
+session token. The first password can be created with
+`POST /api/admin/auth/setup` only while no password is configured. The live
+event stream accepts a session token, not the password, through
 `/api/admin/ua-live?token=…`. Password change is
-`PUT /api/admin/auth/password`.
+`PUT /api/admin/auth/password` and revokes existing sessions.
 
 The admin API provides:
 
@@ -135,22 +178,26 @@ The admin API provides:
 * Single multipart and chunked MBTiles upload (`/mbtiles/upload`,
   `/mbtiles/upload-chunk`, `/mbtiles/upload-assemble`); chunk requests use a
   raw binary request body with `uploadId`, `chunkIndex` and `totalChunks`
-  query parameters.
-* WFS GeoJSON upload, layer CRUD, bandwidth and WFS quota management
+  query parameters. The admin UI uploads in chunks and does not resume a
+  partial upload.
+* WFS GeoJSON upload, layer CRUD, bandwidth, and WFS quota management
   (`/wfs/*`).
-* Tile/WFS quotas, active bans and CIDR blocks (`/mbtiles/quota`,
-  `/wfs/quota`).
-* User-agent block patterns, toggle, incident review and SSE stream
-  (`/ua-blocks`, `/ua-incidents`, `/ua-live`).
+* Tile and WFS quotas, active bans, and CIDR blocks (`/mbtiles/quota`,
+  `/wfs/quota`). A limit of `0` means unlimited.
+* User-agent block patterns, toggle, incident review, and SSE stream
+  (`/ua-blocks`, `/ua-incidents`, `/ua-live`). OGC, health, and admin paths
+  are exempt from user-agent blocking.
 * Tile bandwidth rollups, log pruning, diagnostics, stats, SEO settings,
-  runtime reload and cache management.
+  runtime reload, and cache management.
 
 ## Storage and configuration
 
 Defaults: `private/mbtiles/`, `private/geotiff/static/`,
-`private/mbtiles/chunks/` and `private/hkgeotiles.db`. The app database uses
-SQLite WAL mode and foreign keys. MBTiles files are schema-validated before
-registration and normalized to DELETE journal mode for serving.
+`private/mbtiles/chunks/`, and `private/hkgeotiles.db`. The example upload
+limits are a 5 MiB chunk size and a 50 GiB single-upload ceiling. The app
+database uses SQLite WAL mode and foreign keys. MBTiles files are
+schema-validated before registration and normalized to DELETE journal mode for
+serving.
 
 The server trusts no forwarded IP headers by default. Set `server.trust_proxy`
 to the number of known proxy hops only when requests actually pass through
@@ -158,17 +205,26 @@ those proxies. Never expose the admin password or database to clients. Use
 TLS at a trusted reverse proxy for public deployments; enable `server.hsts`
 only when the endpoint is HTTPS.
 
+Responses set `X-Frame-Options`, `X-Content-Type-Options`, and
+`Referrer-Policy`. The admin UI also sets a Content Security Policy that allows
+only same-origin scripts. Admin API responses are `no-store`.
+
 ## Implementation notes
 
-* Tokio, Axum and a pooled `rusqlite` connection layer replace the Node/Express
+* Tokio, Axum, and a pooled `rusqlite` connection layer replace the Node/Express
   and MySQL stack.
-* MBTiles connections, segment metadata, quotas and WFS spatial indexes are
-  cached in memory; access logs are written asynchronously in batches.
+* MBTiles connections, segment metadata, quotas, and WFS spatial indexes are
+  cached in memory. Access logs are written asynchronously in batches.
+* Dataset tile reads use four preload workers and a bounded in-memory queue.
+  Repeated requests for the same tile are deduplicated. Tile responses include
+  an ETag and can return `304`.
 * The rollup uses a persistent log-row watermark, so rerunning it does not
-  count prior log rows again. Period keys are UTC.
-* The admin UI is a small embedded vanilla-JavaScript SPA rather than React.
-  It keeps the returned bearer token in tab-scoped session storage and uses no
-  inline scripts, complying with the admin Content Security Policy.
+  count prior log rows again. Period keys are UTC. Raw access logs older than
+  `rollup.log_retention_days` are pruned after rollup (`0` keeps them).
+* The public and admin UIs are embedded vanilla-JavaScript pages, compiled into
+  the binary. HTML, CSS, and JavaScript changes are not visible until the
+  server is rebuilt and restarted. The admin UI keeps the bearer token in
+  tab-scoped session storage.
 * Chunk upload currently accepts raw binary chunks; multipart chunk
   submission is not implemented.
 
@@ -179,4 +235,5 @@ cargo fmt --all -- --check
 cargo test --all-targets
 cargo clippy --all-targets -- -D warnings
 node --check admin-ui/app.js
+node --check public-ui/app.js
 ```

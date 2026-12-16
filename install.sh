@@ -39,7 +39,7 @@ Install the HK GeoTiles server (${BIN}) on Linux or macOS.
 Usage: install.sh [options]
 
 Options:
-  --version VERSION   Release tag to install (default: latest), e.g. v0.2.0
+  --version VERSION   Release tag to install (default: latest), e.g. v1.1.1
   --service           Also install and start a background service
                       (systemd on Linux, launchd on macOS)
   --from-source       Build with cargo instead of downloading a release binary

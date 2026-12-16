@@ -11,7 +11,7 @@
   a startup task running as SYSTEM). Otherwise it installs per user
   (%LOCALAPPDATA%) and starts at logon.
 
-.PARAMETER Version      Release tag to install (default: latest), e.g. v0.2.0.
+.PARAMETER Version      Release tag to install (default: latest), e.g. v1.1.1.
 .PARAMETER InstallDir   Directory for the binary.
 .PARAMETER DataDir      Directory for config, database, tiles and logs.
 .PARAMETER BindHost     Listen address for a new config (default 127.0.0.1).
