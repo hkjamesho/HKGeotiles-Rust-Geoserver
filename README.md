@@ -73,8 +73,13 @@ immediately and only the bcrypt hash is stored in SQLite.
 `ADMIN_PASSWORD_HASH` takes precedence for bootstrap. SQLite migrations run at
 startup.
 
-If no administrator password is stored, the admin sign-in page offers to
-create one. It can also be set before exposing the service:
+A new database starts with the initial administrator password `password`.
+Signing in with it opens a required password change; the admin panel and its
+API stay unavailable until that password is replaced with one of at least 10
+characters. `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` still bootstrap a chosen
+credential instead, and that credential does not require the first-login
+change. An existing stored password is left unchanged. The password can also
+be set before exposing the service:
 
 ```sh
 ./target/release/hkgeotiles-server --config config.toml set-admin-password

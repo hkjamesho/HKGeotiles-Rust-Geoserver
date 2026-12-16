@@ -42,8 +42,22 @@ async function request(path, options = {}) {
   return data;
 }
 
+function showPasswordGate(currentPassword) {
+  $("#login-view").hidden = true;
+  $("#password-gate").hidden = false;
+  $("#app-view").hidden = true;
+  $("#session-actions").hidden = false;
+  $("#session-state").textContent = "Password change required";
+  if (currentPassword) $("#gate-current").value = currentPassword;
+  if (liveSource) {
+    liveSource.close();
+    liveSource = null;
+  }
+}
+
 function showApp(authenticated) {
   $("#login-view").hidden = authenticated;
+  $("#password-gate").hidden = true;
   $("#app-view").hidden = !authenticated;
   $("#session-actions").hidden = !authenticated;
   if (authenticated) {
@@ -66,7 +80,10 @@ async function checkSession() {
   if (!token()) {
     const status = await fetch(`${API}/auth`).then((r) => r.json());
     document.body.dataset.authConfigured = String(status.configured);
-    if (!status.configured) {
+    if (status.mustChangePassword) {
+      $("#login-title").textContent = "Administrator sign in";
+      $("#login-description").textContent = "The initial password is password. You must change it after signing in, before the admin panel can be used.";
+    } else if (!status.configured) {
       $("#login-title").textContent = "Create administrator password";
       $("#login-description").textContent = "Set the password for the first admin login.";
       $("#setup-confirm").hidden = false;
@@ -82,7 +99,8 @@ async function checkSession() {
       headers: {Authorization: `Bearer ${token()}`}
     }).then((r) => r.json());
     if (!status.authenticated) sessionStorage.removeItem(tokenKey);
-    showApp(Boolean(status.authenticated));
+    if (status.authenticated && status.mustChangePassword) showPasswordGate();
+    else showApp(Boolean(status.authenticated));
   } catch (error) {
     sessionStorage.removeItem(tokenKey);
     showApp(false);
@@ -102,10 +120,37 @@ $("#login-form").addEventListener("submit", async (event) => {
         : {password: $("#password").value}
     });
     sessionStorage.setItem(tokenKey, result.token);
+    const currentPassword = $("#password").value;
     $("#password").value = "";
-    showApp(true);
+    if (result.mustChangePassword) showPasswordGate(currentPassword);
+    else showApp(true);
   } catch (error) {
     $("#login-error").textContent = error.message;
+  }
+});
+
+$("#force-password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("#force-password-error").textContent = "";
+  const form = event.currentTarget;
+  if (form.elements.newPassword.value !== form.elements.confirmPassword.value) {
+    $("#force-password-error").textContent = "New password confirmation does not match.";
+    return;
+  }
+  try {
+    const result = await request("/auth/password", {
+      method: "PUT",
+      body: {
+        currentPassword: form.elements.currentPassword.value,
+        newPassword: form.elements.newPassword.value
+      }
+    });
+    sessionStorage.setItem(tokenKey, result.token);
+    form.reset();
+    showApp(true);
+    notify("Admin password changed.");
+  } catch (error) {
+    $("#force-password-error").textContent = error.message;
   }
 });
 

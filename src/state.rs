@@ -17,7 +17,7 @@ use tokio::{
 };
 
 use crate::{
-    auth::{AuthManager, hash_password},
+    auth::{AuthManager, hash_initial_password, hash_password},
     catalog::Catalog,
     config::Config,
     db::{self, Db},
@@ -32,6 +32,7 @@ use crate::{
 };
 
 pub const SETTING_PASSWORD_HASH: &str = "admin_password_hash";
+pub const SETTING_PASSWORD_MUST_CHANGE: &str = "admin_password_must_change";
 pub const SETTING_UA_ENABLED: &str = "ua_blocking_enabled";
 pub const SETTING_SEO: &str = "seo";
 pub const SETTING_CSDI_DEPT_VISIBILITY: &str = "csdi_dept_visibility";
@@ -202,20 +203,31 @@ impl AppState {
         let db = Db::open(&config.storage.db_path)?;
         let existing_password_hash =
             db.with_conn(|conn| db::get_setting(conn, SETTING_PASSWORD_HASH))?;
+        let mut must_change_password = db.with_conn(|conn| {
+            Ok(db::get_setting(conn, SETTING_PASSWORD_MUST_CHANGE)?.as_deref() == Some("1"))
+        })?;
         if existing_password_hash
             .as_deref()
             .filter(|hash| !hash.trim().is_empty())
             .is_none()
         {
-            let bootstrap_hash = if let Some(hash) = config.auth.admin_password_hash.clone() {
-                Some(hash)
-            } else if let Some(password) = config.auth.admin_password.as_deref() {
-                Some(hash_password(password)?)
-            } else {
-                None
-            };
-            if let Some(hash) = bootstrap_hash {
-                db.with_conn(|conn| db::set_setting(conn, SETTING_PASSWORD_HASH, &hash))?;
+            let (bootstrap_hash, initial) =
+                if let Some(hash) = config.auth.admin_password_hash.clone() {
+                    (hash, false)
+                } else if let Some(password) = config.auth.admin_password.as_deref() {
+                    (hash_password(password)?, false)
+                } else {
+                    (hash_initial_password()?, true)
+                };
+            db.with_conn(|conn| {
+                db::set_setting(conn, SETTING_PASSWORD_HASH, &bootstrap_hash)?;
+                if initial {
+                    db::set_setting(conn, SETTING_PASSWORD_MUST_CHANGE, "1")?;
+                }
+                Ok(())
+            })?;
+            if initial {
+                must_change_password = true;
             }
         }
         let defaults = config.quota.clone();
@@ -251,6 +263,7 @@ impl AppState {
             auth: AuthManager::new(
                 config.auth.admin_password_hash.clone(),
                 config.auth.session_ttl_secs,
+                must_change_password,
             ),
             tile_preloader: TilePreloader::new(4),
             spatial: SpatialCache::default(),
@@ -339,6 +352,7 @@ impl AppState {
         if let Some(hash) = snapshot.password_hash {
             self.auth.set_password_hash(hash);
         }
+        self.auth.set_must_change(snapshot.must_change_password);
         Ok(())
     }
 }
@@ -351,6 +365,7 @@ struct RuntimeSnapshot {
     ua_patterns: Vec<String>,
     ua_enabled: bool,
     password_hash: Option<String>,
+    must_change_password: bool,
 }
 
 pub fn load_quota_limits(conn: &rusqlite::Connection) -> AppResult<(QuotaLimits, QuotaLimits)> {
@@ -434,6 +449,8 @@ fn load_runtime_snapshot(conn: &mut rusqlite::Connection) -> AppResult<RuntimeSn
         .unwrap_or(true);
     let password_hash =
         db::get_setting(conn, SETTING_PASSWORD_HASH)?.filter(|h| !h.trim().is_empty());
+    let must_change_password =
+        db::get_setting(conn, SETTING_PASSWORD_MUST_CHANGE)?.as_deref() == Some("1");
     Ok(RuntimeSnapshot {
         tile_limits,
         wfs_limits,
@@ -442,6 +459,7 @@ fn load_runtime_snapshot(conn: &mut rusqlite::Connection) -> AppResult<RuntimeSn
         ua_patterns,
         ua_enabled,
         password_hash,
+        must_change_password,
     })
 }
 

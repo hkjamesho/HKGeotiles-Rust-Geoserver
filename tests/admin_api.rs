@@ -148,6 +148,85 @@ async fn admin_auth_and_dataset_crud() {
 }
 
 #[tokio::test]
+async fn initial_password_must_be_changed_before_admin_use() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.storage.mbtiles_dir = temp.path().join("mbtiles");
+    config.storage.geojson_dir = temp.path().join("geojson");
+    config.storage.db_path = temp.path().join("server.db");
+    config.storage.chunks_dir = Some(temp.path().join("chunks"));
+    let (state, background) = AppState::build(config).unwrap();
+    let app = app(state.clone());
+
+    let (status, data) = call(&app, "GET", "/api/admin/auth", None, Body::empty(), None).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["configured"], true);
+    assert_eq!(data["mustChangePassword"], true);
+
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/admin/datasets",
+        Some("password"),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, data) = call(
+        &app,
+        "POST",
+        "/api/admin/auth",
+        None,
+        Body::from(json!({"password": "password"}).to_string()),
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["mustChangePassword"], true);
+    let token = data["token"].as_str().unwrap();
+
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/admin/datasets",
+        Some(token),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, data) = call(
+        &app,
+        "PUT",
+        "/api/admin/auth/password",
+        Some(token),
+        Body::from(
+            json!({"currentPassword": "password", "newPassword": "replacement-password"})
+                .to_string(),
+        ),
+        Some("application/json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let token = data["token"].as_str().unwrap();
+
+    let (status, data) = call(
+        &app,
+        "GET",
+        "/api/admin/datasets",
+        Some(token),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    background.shutdown(&state).await;
+}
+
+#[tokio::test]
 async fn chunked_mbtiles_upload_is_validated_and_registered() {
     let (temp, app, state, background) = setup().await;
     let source = temp.path().join("source.mbtiles");

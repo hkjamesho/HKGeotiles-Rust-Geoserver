@@ -7,11 +7,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    auth::{AuthManager, Credential, MIN_PASSWORD_LEN, bearer, hash_password},
+    auth::{
+        AuthManager, Credential, INITIAL_ADMIN_PASSWORD, MIN_PASSWORD_LEN, bearer, hash_password,
+    },
     db,
     error::{AppError, AppResult},
     routes::{JsonBody, ok},
-    state::{AppState, SETTING_PASSWORD_HASH},
+    state::{AppState, SETTING_PASSWORD_HASH, SETTING_PASSWORD_MUST_CHANGE},
     util::ClientIp,
 };
 
@@ -29,6 +31,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Json<V
     Json(json!({
         "configured": state.auth.is_configured(),
         "authenticated": authenticated,
+        "mustChangePassword": state.auth.must_change_password(),
     }))
 }
 
@@ -93,6 +96,7 @@ pub async fn login(
     Ok(Json(json!({
         "token": token,
         "expiresInSecs": state.auth.session_ttl().as_secs(),
+        "mustChangePassword": state.auth.must_change_password(),
     })))
 }
 
@@ -126,13 +130,27 @@ pub async fn change_password(
             "the new password must be at least {MIN_PASSWORD_LEN} characters"
         )));
     }
+    if body
+        .new_password
+        .eq_ignore_ascii_case(INITIAL_ADMIN_PASSWORD)
+        || body.new_password == body.current_password
+    {
+        return Err(AppError::bad_request(
+            "choose a different password; the initial password cannot be kept",
+        ));
+    }
     let password = body.new_password;
     let hash = tokio::task::spawn_blocking(move || hash_password(&password)).await??;
     let stored = hash.clone();
     state
         .db
-        .call(move |conn| db::set_setting(conn, SETTING_PASSWORD_HASH, &stored))
+        .call(move |conn| {
+            db::set_setting(conn, SETTING_PASSWORD_HASH, &stored)?;
+            db::set_setting(conn, SETTING_PASSWORD_MUST_CHANGE, "0")?;
+            Ok(())
+        })
         .await?;
+    state.auth.set_must_change(false);
     state.auth.set_password_hash(hash);
     let token = state.auth.create_session();
     tracing::warn!(%ip, "admin password changed");

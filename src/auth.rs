@@ -1,6 +1,9 @@
 use std::{
     net::IpAddr,
-    sync::RwLock,
+    sync::{
+        RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -11,6 +14,8 @@ use crate::error::{AppError, AppResult};
 pub const TOKEN_PREFIX: &str = "hkgt_";
 pub const MIN_PASSWORD_LEN: usize = 10;
 pub const BCRYPT_COST: u32 = 12;
+/// Known first-run credential. It is accepted only until the administrator replaces it.
+pub const INITIAL_ADMIN_PASSWORD: &str = "password";
 const MAX_FAILURES: u32 = 10;
 const LOCKOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_SESSIONS: usize = 1_000;
@@ -19,6 +24,7 @@ const MAX_SESSIONS: usize = 1_000;
 /// admin UI does not have to keep the password in browser storage.
 pub struct AuthManager {
     password_hash: RwLock<Option<String>>,
+    must_change: AtomicBool,
     sessions: DashMap<String, Instant>,
     failures: DashMap<IpAddr, (u32, Instant)>,
     session_ttl: Duration,
@@ -30,9 +36,10 @@ pub enum Credential<'a> {
 }
 
 impl AuthManager {
-    pub fn new(password_hash: Option<String>, session_ttl_secs: u64) -> Self {
+    pub fn new(password_hash: Option<String>, session_ttl_secs: u64, must_change: bool) -> Self {
         Self {
             password_hash: RwLock::new(password_hash.filter(|h| !h.trim().is_empty())),
+            must_change: AtomicBool::new(must_change),
             sessions: DashMap::new(),
             failures: DashMap::new(),
             session_ttl: Duration::from_secs(session_ttl_secs.max(60)),
@@ -44,6 +51,14 @@ impl AuthManager {
             .read()
             .map(|hash| hash.is_some())
             .unwrap_or(false)
+    }
+
+    pub fn must_change_password(&self) -> bool {
+        self.must_change.load(Ordering::Relaxed)
+    }
+
+    pub fn set_must_change(&self, must_change: bool) {
+        self.must_change.store(must_change, Ordering::Relaxed);
     }
 
     /// Install a new password hash; existing sessions are revoked when the hash changes.
@@ -163,6 +178,16 @@ pub fn hash_password(password: &str) -> AppResult<String> {
             "password must be at least {MIN_PASSWORD_LEN} characters"
         )));
     }
+    hash_password_raw(password)
+}
+
+/// Hash the known first-run password. The length rule applies only to passwords an
+/// administrator chooses.
+pub fn hash_initial_password() -> AppResult<String> {
+    hash_password_raw(INITIAL_ADMIN_PASSWORD)
+}
+
+fn hash_password_raw(password: &str) -> AppResult<String> {
     bcrypt::hash(password, BCRYPT_COST).map_err(AppError::internal)
 }
 
@@ -192,7 +217,7 @@ mod tests {
         assert!(!auth.check_session(&token));
 
         for _ in 0..MAX_FAILURES {
-            assert!(matches!(
+            assert!(matches!(, false
                 auth.verify_password(ip, "nope").await,
                 Err(AppError::Unauthorized(_))
             ));

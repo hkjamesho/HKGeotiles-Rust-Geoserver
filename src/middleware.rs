@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use axum::{
     extract::{ConnectInfo, Request, State},
-    http::{HeaderValue, header},
+    http::{HeaderValue, Method, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -169,6 +169,14 @@ pub async fn admin_auth(State(state): State<AppState>, req: Request, next: Next)
                 return err.into_response();
             }
         }
+    }
+    let changing_password = req.method() == Method::PUT
+        && (req.uri().path() == "/auth/password" || req.uri().path().ends_with("/auth/password"));
+    if state.auth.must_change_password() && !changing_password {
+        return AppError::Forbidden(
+            "change the initial administrator password before using the admin panel".to_owned(),
+        )
+        .into_response();
     }
     next.run(req).await
 }

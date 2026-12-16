@@ -4,7 +4,7 @@ use hkgeotiles_server::{
     Config,
     auth::{MIN_PASSWORD_LEN, hash_password},
     db::{self, Db},
-    state::SETTING_PASSWORD_HASH,
+    state::{SETTING_PASSWORD_HASH, SETTING_PASSWORD_MUST_CHANGE},
 };
 
 #[tokio::main]
@@ -62,8 +62,12 @@ async fn run() -> Result<(), String> {
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
             let db = Db::open(&config.storage.db_path).map_err(|e| e.to_string())?;
-            db.with_conn(|conn| db::set_setting(conn, SETTING_PASSWORD_HASH, &hash))
-                .map_err(|e| e.to_string())?;
+            db.with_conn(|conn| {
+                db::set_setting(conn, SETTING_PASSWORD_HASH, &hash)?;
+                db::set_setting(conn, SETTING_PASSWORD_MUST_CHANGE, "0")?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
             println!(
                 "Admin password stored in {}",
                 config.storage.db_path.display()

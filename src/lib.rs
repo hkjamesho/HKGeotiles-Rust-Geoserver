@@ -44,7 +44,11 @@ pub async fn serve(
         .map_err(|e| format!("cannot bind {addr}: {e}"))?;
     let local = listener.local_addr().map_err(|e| e.to_string())?;
     tracing::info!("listening on http://{local}");
-    if !state.auth.is_configured() {
+    if state.auth.must_change_password() {
+        tracing::warn!(
+            "the initial admin password is still active; sign in and change it before using the admin panel"
+        );
+    } else if !state.auth.is_configured() {
         tracing::warn!(
             "no admin password configured; the admin API is disabled until one is set \
              (run `hkgeotiles-server set-admin-password`)"

@@ -19,7 +19,7 @@
       <p id="login-description">Use the server administrator password to start a session.</p>
       <form id="login-form">
         <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" minlength="10" required>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
         <div id="setup-confirm" hidden>
           <label for="confirm-password">Confirm password</label>
           <input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="10">
@@ -27,6 +27,21 @@
         <button id="login-submit" class="button" type="submit">Sign in</button>
       </form>
       <p id="login-error" class="error" role="alert"></p>
+    </section>
+
+    <section id="password-gate" class="login-card" hidden>
+      <h1>Change the initial password</h1>
+      <p>The initial password must be replaced before the admin panel can be used. Choose at least 10 characters and do not reuse the initial password.</p>
+      <form id="force-password-form">
+        <label for="gate-current">Current password</label>
+        <input id="gate-current" name="currentPassword" type="password" autocomplete="current-password" required>
+        <label for="gate-new">New password</label>
+        <input id="gate-new" name="newPassword" type="password" autocomplete="new-password" minlength="10" required>
+        <label for="gate-confirm">Confirm new password</label>
+        <input id="gate-confirm" name="confirmPassword" type="password" autocomplete="new-password" minlength="10" required>
+        <button class="button" type="submit">Save and continue</button>
+      </form>
+      <p id="force-password-error" class="error" role="alert"></p>
     </section>
 
     <section id="app-view" hidden>
