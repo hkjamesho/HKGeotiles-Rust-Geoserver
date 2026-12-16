@@ -173,7 +173,7 @@ async fn raster_fallback(
         if scale <= 1 {
             continue;
         }
-        let crop_size = 256u32.div_ceil(scale).max(1).min(256);
+        let crop_size = 256u32.div_ceil(scale).clamp(1, 256);
         let local_x = (u64::from(x) % u64::from(scale)) * 256 / u64::from(scale);
         let local_y = (u64::from(y) % u64::from(scale)) * 256 / u64::from(scale);
         let local_x = local_x as u32;
@@ -332,6 +332,7 @@ async fn serve_from_files(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_tile(
     state: &AppState,
     ip: std::net::IpAddr,
@@ -369,7 +370,12 @@ mod tests {
         let coords = preload_coords((12, 100, 80));
         assert_eq!(
             coords[0..4],
-            [(13, 200, 160), (13, 201, 160), (13, 200, 161), (13, 201, 161)]
+            [
+                (13, 200, 160),
+                (13, 201, 160),
+                (13, 200, 161),
+                (13, 201, 161)
+            ]
         );
         assert_eq!(coords[4], (12, 99, 80));
         assert_eq!(coords[12], (11, 50, 40));

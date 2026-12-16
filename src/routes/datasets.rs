@@ -520,7 +520,11 @@ pub async fn csdi_layers(
             Ok(out)
         })
         .await?;
-    if let Some(department) = query.department.as_deref().filter(|value| !value.is_empty()) {
+    if let Some(department) = query
+        .department
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
         layers.retain(|layer| layer.dept.eq_ignore_ascii_case(department));
     }
     if let Some(category) = query.category.as_deref().filter(|value| !value.is_empty()) {

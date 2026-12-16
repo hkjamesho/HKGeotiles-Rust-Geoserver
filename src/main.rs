@@ -43,11 +43,9 @@ async fn run() -> Result<(), String> {
     }
     let config = Config::load(config_path.as_ref())?;
     match command.as_deref().unwrap_or("serve") {
-        "serve" => {
-            hkgeotiles_server::serve(config, shutdown_signal())
-                .await
-                .map_err(|e| format!("server failed: {e}"))
-        },
+        "serve" => hkgeotiles_server::serve(config, shutdown_signal())
+            .await
+            .map_err(|e| format!("server failed: {e}")),
         "hash-password" => {
             let password = prompt_password()?;
             let hash = tokio::task::spawn_blocking(move || hash_password(&password))
