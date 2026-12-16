@@ -277,6 +277,11 @@ mbtiles_dir = "$DATA_DIR/mbtiles"
 geojson_dir = "$DATA_DIR/geojson"
 chunks_dir = "$DATA_DIR/chunks"
 db_path = "$DATA_DIR/hkgeotiles.db"
+
+[upload]
+chunk_size_bytes = 5242880
+max_single_upload_bytes = 107374182400
+max_total_chunks = 40000
 EOF
     say "Wrote $CONFIG"
   fi

@@ -194,7 +194,7 @@ The admin API provides:
 
 Defaults: `private/mbtiles/`, `private/geotiff/static/`,
 `private/mbtiles/chunks/`, and `private/hkgeotiles.db`. The example upload
-limits are a 5 MiB chunk size and a 50 GiB single-upload ceiling. The app
+limits are a 5 MiB chunk size and a 100 GiB single-upload ceiling. The app
 database uses SQLite WAL mode and foreign keys. MBTiles files are
 schema-validated before registration and normalized to DELETE journal mode for
 serving.

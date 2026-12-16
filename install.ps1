@@ -244,6 +244,11 @@ mbtiles_dir = '$(Join-Path $DataDir 'mbtiles')'
 geojson_dir = '$(Join-Path $DataDir 'geojson')'
 chunks_dir = '$(Join-Path $DataDir 'chunks')'
 db_path = '$Database'
+
+[upload]
+chunk_size_bytes = 5242880
+max_single_upload_bytes = 107374182400
+max_total_chunks = 40000
 "@
     [IO.File]::WriteAllText($Config, $toml, (New-Object Text.UTF8Encoding($false)))
     Write-Step "Wrote $Config"
