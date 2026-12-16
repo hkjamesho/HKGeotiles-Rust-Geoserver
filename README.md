@@ -36,7 +36,7 @@ irm https://raw.githubusercontent.com/hkjamesho/HKGeotiles-Rust-Geoserver/main/i
 | Data | `/var/lib/hkgeotiles` | `~/.local/share/hkgeotiles` | `…/HKGeoTiles/data` | `%ProgramData%\HKGeoTiles` / `%LOCALAPPDATA%\HKGeoTiles` |
 | Service | systemd unit | systemd `--user` | launchd LaunchAgent | startup task (SYSTEM) / logon Run entry |
 
-Options: `--version v0.2.0` / `-Version`, `--service` / `-Service`,
+Options: `--version v1.0.0` / `-Version`, `--service` / `-Service`,
 `--from-source` / `-FromSource` (needs Rust), `--port`, `--host`,
 `--no-password` / `-NoPassword`, `--prefix` / `-InstallDir`, and
 `--uninstall [--purge]` / `-Uninstall [-Purge]`. Re-running the installer
@@ -44,7 +44,8 @@ upgrades the binary, keeps the config and database, and restarts a running
 service. Both scripts are plain text; read them before piping to a shell.
 
 Releases are built by `.github/workflows/release.yml`: bump `version` in
-`Cargo.toml`, then push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`).
+`Cargo.toml`, then push a matching lowercase tag (for example,
+`git tag v1.0.0 && git push origin v1.0.0`).
 
 ## Build and run
 
