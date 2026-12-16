@@ -3,7 +3,7 @@ pub mod datasets;
 pub mod patch;
 pub mod tiles;
 
-use std::net::IpAddr;
+use std::{collections::HashMap, net::IpAddr};
 
 use axum::{
     Json, Router,
@@ -23,7 +23,7 @@ use tower_http::{
 use crate::{
     admin_ui,
     error::{AppError, AppResult},
-    logwriter::LogEvent,
+    logwriter::{LogEvent, client_type},
     middleware,
     quota::{Decision, QuotaScope},
     state::AppState,
@@ -122,6 +122,41 @@ async fn status(State(state): State<AppState>) -> AppResult<Json<serde_json::Val
             let scalar = |sql: &str| -> rusqlite::Result<i64> {
                 conn.query_row(sql, [], |row| row.get(0))
             };
+            let tile_24h = conn.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM tile_access_log
+                 WHERE ts >= datetime('now', '-24 hours')",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )?;
+            let wfs_24h = conn.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM wfs_access_log
+                 WHERE ts >= datetime('now', '-24 hours')",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )?;
+            let mut client_types = HashMap::<String, i64>::new();
+            for table in ["tile_access_log", "wfs_access_log"] {
+                let mut stmt = conn.prepare(&format!(
+                    "SELECT ip, user_agent FROM {table} WHERE ts >= datetime('now', '-24 hours')"
+                ))?;
+                for row in stmt.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })? {
+                    let (_, user_agent) = row?;
+                    *client_types
+                        .entry(client_type(user_agent.as_deref()).to_owned())
+                        .or_default() += 1;
+                }
+            }
+            let unique_clients: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM (
+                   SELECT ip FROM tile_access_log WHERE ts >= datetime('now', '-24 hours')
+                   UNION
+                   SELECT ip FROM wfs_access_log WHERE ts >= datetime('now', '-24 hours')
+                 )",
+                [],
+                |row| row.get(0),
+            )?;
             Ok((
                 scalar("SELECT COUNT(*) FROM datasets")?,
                 scalar("SELECT COUNT(*) FROM datasets WHERE is_hidden = 0 AND (wmts_enabled = 1 OR source_type = 'mbtiles')")?,
@@ -134,6 +169,14 @@ async fn status(State(state): State<AppState>) -> AppResult<Json<serde_json::Val
                 scalar("SELECT COALESCE(SUM(bytes), 0) FROM tile_access_log")?,
                 scalar("SELECT COUNT(*) FROM wfs_access_log")?,
                 scalar("SELECT COALESCE(SUM(bytes), 0) FROM wfs_access_log")?,
+                json!({
+                    "tileRequests": tile_24h.0,
+                    "tileBytes": tile_24h.1,
+                    "wfsRequests": wfs_24h.0,
+                    "wfsBytes": wfs_24h.1,
+                    "uniqueClients": unique_clients,
+                    "byClientType": client_types,
+                }),
             ))
         })
         .await?;
@@ -156,6 +199,7 @@ async fn status(State(state): State<AppState>) -> AppResult<Json<serde_json::Val
             "wfs": metrics.9,
             "wfsBytes": metrics.10
         },
+        "usage24h": metrics.11,
         "preload": {
             "workers": preload_workers,
             "active": preload_active,

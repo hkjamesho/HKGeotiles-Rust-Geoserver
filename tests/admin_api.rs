@@ -227,6 +227,62 @@ async fn initial_password_must_be_changed_before_admin_use() {
 }
 
 #[tokio::test]
+async fn access_logs_report_service_ip_and_client_type() {
+    let (_temp, app, state, background) = setup().await;
+    state
+        .db
+        .call(|conn| {
+            conn.execute(
+                "INSERT INTO tile_access_log
+                 (dataset_id, filename, ip, bytes, status_code, zoom, user_agent, referer)
+                 VALUES ('map', 'map.mbtiles', '192.0.2.10', 1234, 200, 12, 'Mozilla/5.0 Chrome/120', 'https://example.test')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO wfs_access_log
+                 (ip, request_type, type_names, output_format, status_code, bytes, user_agent)
+                 VALUES ('192.0.2.20', 'GetFeature', 'hkgt:sites', 'application/json', 200, 2345, 'QGIS/3.34')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let (status, data) = call(
+        &app,
+        "GET",
+        "/api/admin/access-logs?days=1&limit=20",
+        Some("test-password-123"),
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["summary"]["requests"], 2);
+    assert_eq!(data["summary"]["bytes"], 3579);
+    assert_eq!(data["summary"]["uniqueIps"], 2);
+    assert_eq!(data["summary"]["byClientType"]["Browser"], 1);
+    assert_eq!(data["summary"]["byClientType"]["GIS"], 1);
+    assert!(
+        data["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["ip"] == "192.0.2.20" && row["clientType"] == "GIS")
+    );
+
+    let (status, public) = call(&app, "GET", "/api/status", None, Body::empty(), None).await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    assert_eq!(public["usage24h"]["tileRequests"], 1);
+    assert_eq!(public["usage24h"]["wfsRequests"], 1);
+    assert_eq!(public["usage24h"]["uniqueClients"], 2);
+    assert_eq!(public["usage24h"]["byClientType"]["GIS"], 1);
+    assert!(public["usage24h"].get("ip").is_none());
+    background.shutdown(&state).await;
+}
+
+#[tokio::test]
 async fn chunked_mbtiles_upload_is_validated_and_registered() {
     let (temp, app, state, background) = setup().await;
     let source = temp.path().join("source.mbtiles");

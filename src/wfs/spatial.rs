@@ -276,7 +276,7 @@ pub fn summarize_geojson(bytes: &[u8]) -> AppResult<GeoJsonSummary> {
         ));
     }
     let geometry_type = match types.len() {
-        0 => "Unknown".to_owned(),
+        0 => "No geometry".to_owned(),
         1 => types.into_keys().next().unwrap_or_default(),
         _ => {
             let mut families: Vec<&str> = types

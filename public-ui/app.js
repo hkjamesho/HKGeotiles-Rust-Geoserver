@@ -71,7 +71,7 @@ function renderWfs(layers) {
   $("#wfs-list").classList.remove("loading-list");
   $("#wfs-list").innerHTML = layers.length ? layers.map((layer) => `
     <article class="wfs-row">
-      <div><strong>${escapeHtml(layer.titleEn || layer.typeName)}</strong><span>${escapeHtml(layer.typeName)} · ${number(layer.featureCount)} features · ${escapeHtml(layer.geometryType || "geometry")}</span></div>
+      <div><strong>${escapeHtml(layer.titleEn || layer.typeName)}</strong><span>${escapeHtml(layer.typeName)} · ${number(layer.featureCount || 0)} features · ${escapeHtml(layer.geometryType && layer.geometryType !== "Unknown" ? layer.geometryType : "No geometry")}</span></div>
       <button class="icon-button" type="button" data-copy="${escapeHtml(layer.getFeatureUrl)}" title="Copy GetFeature URL" aria-label="Copy GetFeature URL for ${escapeHtml(layer.typeName)}">&#10697;</button>
     </article>`).join("") : '<p class="empty-state">No active WFS layers are currently published.</p>';
 }
@@ -84,7 +84,9 @@ function renderFiles(files) {
 }
 
 function renderStatus(status) {
-  const totalRequests = Number(status.requests?.tiles || 0) + Number(status.requests?.wfs || 0);
+  const lifetimeRequests = Number(status.requests?.tiles || 0) + Number(status.requests?.wfs || 0);
+  const usage = status.usage24h || {};
+  const recentRequests = Number(usage.tileRequests || 0) + Number(usage.wfsRequests || 0);
   const totalStorage = Number(status.storage?.totalBytes || 0);
   const availableStorage = Number(status.storage?.availableBytes || 0);
   const storageUsed = totalStorage ? Math.max(0, Math.min(100, (totalStorage - availableStorage) / totalStorage * 100)) : 0;
@@ -92,9 +94,10 @@ function renderStatus(status) {
   $("#uptime").textContent = duration(status.uptimeSecs);
   $("#metric-status").textContent = "Operational";
   $("#metric-status-detail").textContent = "DB online · direct tile and WFS delivery";
-  $("#metric-requests").textContent = number(totalRequests);
-  $("#metric-tile-requests").textContent = number(status.requests?.tiles);
-  $("#metric-wfs-requests").textContent = number(status.requests?.wfs);
+  $("#metric-requests").textContent = number(recentRequests);
+  $("#metric-tile-requests").textContent = number(usage.tileRequests);
+  $("#metric-wfs-requests").textContent = number(usage.wfsRequests);
+  $("#metric-clients").textContent = number(usage.uniqueClients);
   $("#metric-preload-workers").textContent = number(status.preload?.workers);
   $("#metric-preload-active").textContent = number(status.preload?.active);
   $("#metric-preload-queued").textContent = number(status.preload?.queued);
@@ -108,12 +111,18 @@ function renderStatus(status) {
   $("#stat-features").textContent = number(status.wfs?.features);
   $("#stat-open-files").textContent = number(status.mbtiles?.openFiles);
   $("#stat-preload-capacity").textContent = number(status.preload?.capacity);
+  $("#usage-tile-bytes").textContent = bytes(usage.tileBytes);
+  $("#usage-wfs-bytes").textContent = bytes(usage.wfsBytes);
+  $("#usage-client-types").textContent = Object.entries(usage.byClientType || {})
+    .sort(([, left], [, right]) => right - left)
+    .map(([type, count]) => `${type} ${number(count)}`)
+    .join(" · ") || "None";
   $("#storage-used").style.width = `${storageUsed}%`;
   $("#storage-caption").textContent = `${storageUsed.toFixed(1)}% filesystem used · ${bytes(availableStorage)} available`;
   $("#service-pill").className = "status-pill";
   $("#service-state").textContent = "Operational";
   $("#updated-at").textContent = `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
-  $("#footer-status").textContent = `Operational · ${number(totalRequests)} logged requests · auto-refresh 15s`;
+  $("#footer-status").textContent = `Operational · ${number(lifetimeRequests)} lifetime logged requests · auto-refresh 15s`;
 }
 
 async function refresh() {

@@ -101,8 +101,10 @@ A local release archive for the current host can be built with
 ## Interfaces
 
 The public page at `/` refreshes server status, catalogue counts, preload
-activity, and storage. Service addresses copy on click. They do not navigate,
-and the page does not mention `/admin`.
+activity, storage, and privacy-safe 24-hour tile/WFS usage. It shows aggregate
+request bytes, unique-client count, and client-type totals, but not IP
+addresses or raw user-agent strings. Service addresses copy on click. They do
+not navigate, and the page does not mention `/admin`.
 
 The administrator application at `/admin/` has these sections:
 
@@ -114,7 +116,8 @@ The administrator application at `/admin/` has these sections:
 | WFS | GeoJSON layer upload, metadata, and publication |
 | Quotas | Tile and WFS byte/request limits, CIDR blocks, and bans |
 | UA incidents | User-agent patterns, the blocking switch, and incident review |
-| System | Password, SEO JSON, cache reload, migrations, rollup, and log pruning |
+| Access logs | Recent tile/WFS records by UTC time, IP, target, usage, status, client type, and user agent; filtering and pruning |
+| System | Password, SEO JSON, cache reload, migrations, rollup, and diagnostics |
 
 There is no CSDI management screen. Existing CSDI catalogue rows remain
 readable at `GET /api/csdi/layers`, filtered by the stored
@@ -192,8 +195,13 @@ The admin API provides:
 * User-agent block patterns, toggle, incident review, and SSE stream
   (`/ua-blocks`, `/ua-incidents`, `/ua-live`). OGC, health, and admin paths
   are exempt from user-agent blocking.
-* Tile bandwidth rollups, log pruning, diagnostics, stats, SEO settings,
-  runtime reload, and cache management.
+* Tile/WFS access-log search and summaries (`/access-logs`), tile bandwidth
+  rollups, log pruning, diagnostics, stats, SEO settings, runtime reload, and
+  cache management. Raw IP and user-agent detail is admin-only; the public
+  status endpoint exposes aggregate usage only. Aggregate daily tile rollups
+  are retained when raw rows are pruned. A 30-90 day operational window is a
+  practical default for raw logs; increase it only where incident analysis or
+  a legal retention policy requires it.
 
 ## Storage and configuration
 

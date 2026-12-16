@@ -208,7 +208,7 @@ mod tests {
     #[tokio::test]
     async fn password_sessions_and_lockout() {
         let hash = bcrypt::hash("correct horse", 4).unwrap();
-        let auth = AuthManager::new(Some(hash), 3600);
+        let auth = AuthManager::new(Some(hash), 3600, false);
         let ip: IpAddr = "192.0.2.1".parse().unwrap();
         auth.verify_password(ip, "correct horse").await.unwrap();
         let token = auth.create_session();
@@ -217,7 +217,7 @@ mod tests {
         assert!(!auth.check_session(&token));
 
         for _ in 0..MAX_FAILURES {
-            assert!(matches!(, false
+            assert!(matches!(
                 auth.verify_password(ip, "nope").await,
                 Err(AppError::Unauthorized(_))
             ));
@@ -240,7 +240,7 @@ mod tests {
 
     #[tokio::test]
     async fn unconfigured_password_is_unavailable() {
-        let auth = AuthManager::new(None, 3600);
+        let auth = AuthManager::new(None, 3600, false);
         assert!(matches!(
             auth.verify_password("192.0.2.1".parse().unwrap(), "whatever")
                 .await,

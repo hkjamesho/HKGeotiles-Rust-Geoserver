@@ -247,7 +247,7 @@ async function loadPanel(name) {
     $("#wfs-table").innerHTML = rows.map((row) => `<tr>
       <td><code>${escapeHtml(row.typeName)}</code></td>
       <td><strong>${escapeHtml(row.titleEn || "Unnamed")}</strong><br>${escapeHtml(row.titleZh || "")}<p class="table-description">${escapeHtml(row.abstract || "")}</p></td>
-      <td>${escapeHtml(row.category || "")}</td><td>${row.featureCount}</td><td>${row.requestCount}</td><td>${row.isActive ? "Yes" : "No"}</td>
+      <td>${escapeHtml(row.category || "Uncategorized")}</td><td>${Number(row.featureCount) || 0}</td><td>${Number(row.requestCount) || 0}</td><td>${row.isActive ? "Yes" : "No"}</td>
       <td class="row-actions"><button class="button secondary" data-edit-wfs="${escapeHtml(row.id)}">Edit</button>
         <button class="button secondary" data-wfs-toggle="${escapeHtml(row.id)}" data-active="${!row.isActive}">${row.isActive ? "Disable" : "Enable"}</button>
         <button class="button danger" data-delete-wfs="${escapeHtml(row.id)}">Delete</button></td></tr>`).join("");
@@ -320,7 +320,34 @@ async function loadPanel(name) {
       if (!confirm("Delete this incident?")) return;
       try { await request(`/ua-incidents?id=${encodeURIComponent(button.dataset.deleteIncident)}`, {method: "DELETE"}); await loadPanel("ua"); }
       catch (error) { showError(error); }
-    }));  } else if (name === "system") {
+    }));
+  } else if (name === "logs") {
+    const params = new URLSearchParams({
+      service: $("#log-service").value,
+      clientType: $("#log-client-type").value,
+      days: $("#log-days").value || "7",
+      limit: $("#log-limit").value || "200",
+      ip: $("#log-ip").value.trim()
+    });
+    const data = await request(`/access-logs?${params}`);
+    const summary = data.summary || {};
+    const tile = summary.byService?.tile || {};
+    const wfs = summary.byService?.wfs || {};
+    $("#access-log-summary").innerHTML = `
+      <article><span>Requests</span><strong>${Number(summary.requests) || 0}</strong></article>
+      <article><span>Transferred</span><strong>${formatBytes(summary.bytes || 0)}</strong></article>
+      <article><span>Unique IPs</span><strong>${Number(summary.uniqueIps) || 0}</strong></article>
+      <article><span>Tiles</span><strong>${Number(tile.requests) || 0} · ${formatBytes(tile.bytes || 0)}</strong></article>
+      <article><span>WFS</span><strong>${Number(wfs.requests) || 0} · ${formatBytes(wfs.bytes || 0)}</strong></article>
+      <article><span>Client types</span><strong>${Object.entries(summary.byClientType || {}).map(([type, count]) => `${escapeHtml(type)} ${count}`).join(" · ") || "None"}</strong></article>`;
+    $("#access-log-table").innerHTML = (data.logs || []).map((row) => `<tr>
+      <td>${escapeHtml(row.ts || "")}</td><td>${escapeHtml(row.service.toUpperCase())}</td>
+      <td><code>${escapeHtml(row.ip)}</code><br><span class="client-type">${escapeHtml(row.clientType)}</span></td>
+      <td><strong>${escapeHtml(row.target || "-")}</strong><br>${escapeHtml(row.requestType || "-")}${row.zoom == null ? "" : ` · Z${Number(row.zoom)}`}</td>
+      <td>${Number(row.statusCode) || 0}</td><td>${formatBytes(row.bytes || 0)}</td>
+      <td>${escapeHtml(row.userAgent || "Unknown")}<p class="table-description">${escapeHtml(row.referer || "")}</p></td>
+    </tr>`).join("") || `<tr><td colspan="7">No access records match this filter.</td></tr>`;
+  } else if (name === "system") {
     const [cache, seo, tile, wfs, stats, diag] = await Promise.all([
       request("/cache"), request("/seo"), request("/mbtiles/bandwidth?period=daily&limit=30"),
       request("/wfs/bandwidth?days=30"), request("/mbtiles/stats"), request("/mbtiles/bandwidth/diag")
@@ -523,6 +550,19 @@ $("#ua-add").addEventListener("submit", async (event) => {
 });
 
 $("#incident-status").addEventListener("change", () => loadPanel("ua").catch(showError));
+$("#access-log-filter").addEventListener("submit", (event) => {
+  event.preventDefault();
+  loadPanel("logs").catch(showError);
+});
+$("#access-log-prune").addEventListener("click", async () => {
+  const days = Number($("#access-log-retention").value);
+  if (!confirm(`Delete tile and WFS access logs older than ${days} days? Aggregated tile totals are retained.`)) return;
+  try {
+    const result = await request(`/mbtiles/bandwidth?days=${days}`, {method: "DELETE"});
+    notify(`Pruned ${result.tileRows} tile and ${result.wfsRows} WFS log rows.`);
+    await loadPanel("logs");
+  } catch (error) { showError(error); }
+});
 
 $("#ip-block-add").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -589,9 +629,10 @@ $("#upload-form").addEventListener("submit", async (event) => {
 $("#wfs-upload").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    await request("/wfs/upload", {method: "POST", body: new FormData(event.currentTarget)});
+    const result = await request("/wfs/upload", {method: "POST", body: new FormData(event.currentTarget)});
     event.currentTarget.reset();
-    notify("WFS layer uploaded.");
+    const geometry = result.geometryType && result.geometryType !== "Unknown" ? result.geometryType : "No geometry";
+    notify(`WFS layer uploaded: ${Number(result.featureCount) || 0} features, ${geometry}.`);
     await loadPanel("wfs");
   } catch (error) { showError(error); }
 });

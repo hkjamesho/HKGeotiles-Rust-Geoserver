@@ -103,6 +103,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route("/mbtiles/bandwidth/diag", get(bandwidth::diag))
         .route("/mbtiles/stats", get(bandwidth::dataset_stats))
+        .route("/access-logs", get(bandwidth::access_logs))
         .route("/stats/rollup", post(bandwidth::run_rollup_now))
         // WFS
         .route(

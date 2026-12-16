@@ -42,9 +42,9 @@
         <p id="metric-status-detail">Waiting for health response</p>
       </article>
       <article class="metric">
-        <span class="metric-label">Requests served</span>
+        <span class="metric-label">Requests in 24 hours</span>
         <strong id="metric-requests">-</strong>
-        <p><span id="metric-tile-requests">-</span> tile · <span id="metric-wfs-requests">-</span> WFS</p>
+        <p><span id="metric-tile-requests">-</span> tile · <span id="metric-wfs-requests">-</span> WFS · <span id="metric-clients">-</span> clients</p>
       </article>
       <article class="metric">
         <span class="metric-label">Tile preload workers</span>
@@ -78,6 +78,9 @@
           <div><dt>WFS features</dt><dd id="stat-features">-</dd></div>
           <div><dt>Open MBTiles handles</dt><dd id="stat-open-files">-</dd></div>
           <div><dt>Preload queue capacity</dt><dd id="stat-preload-capacity">-</dd></div>
+          <div><dt>24h tile transfer</dt><dd id="usage-tile-bytes">-</dd></div>
+          <div><dt>24h WFS transfer</dt><dd id="usage-wfs-bytes">-</dd></div>
+          <div><dt>24h client types</dt><dd id="usage-client-types">-</dd></div>
         </dl>
         <div class="storage-track" aria-label="Storage use"><span id="storage-used"></span></div>
         <p id="storage-caption" class="storage-caption">Calculating storage use</p>

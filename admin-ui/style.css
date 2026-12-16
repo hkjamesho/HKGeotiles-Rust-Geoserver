@@ -72,6 +72,11 @@ input:focus, textarea:focus, select:focus { outline: 2px solid #70b6df; outline-
 .form-grid, .quota-grid, .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .75rem; }
 .settings-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; }
 .settings-grid .card { margin: 0; }
+.log-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .65rem; margin: 1rem 0; }
+.log-summary article { min-width: 0; padding: .8rem; border: 1px solid #dce4e9; border-radius: 6px; background: #f8fbfd; }
+.log-summary span { display: block; color: #647684; font-size: .78rem; text-transform: uppercase; }
+.log-summary strong { display: block; margin-top: .25rem; overflow-wrap: anywhere; font-size: .95rem; }
+.client-type { display: inline-block; margin-top: .25rem; padding: .12rem .4rem; border-radius: 4px; color: #365367; background: #e8f1f7; font-size: .75rem; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; }
 .section-heading h2 { margin: 0; }
 .section-heading span { color: #647684; font-size: .88rem; }

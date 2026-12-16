@@ -22,6 +22,45 @@ const CHANNEL_CAPACITY: usize = 50_000;
 const BATCH_SIZE: usize = 1_000;
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 
+pub fn client_type(user_agent: Option<&str>) -> &'static str {
+    let value = user_agent.unwrap_or("").to_ascii_lowercase();
+    if value.is_empty() {
+        "Unknown"
+    } else if ["qgis", "gdal", "ogr", "arcgis", "mapinfo", "fme"]
+        .iter()
+        .any(|v| value.contains(v))
+    {
+        "GIS"
+    } else if ["bot", "crawler", "spider", "bingpreview", "headless"]
+        .iter()
+        .any(|v| value.contains(v))
+    {
+        "Bot"
+    } else if [
+        "curl/",
+        "wget/",
+        "python-",
+        "httpx/",
+        "go-http-client",
+        "postman",
+        "java/",
+    ]
+    .iter()
+    .any(|v| value.contains(v))
+    {
+        "Script"
+    } else if [
+        "mozilla/", "chrome/", "safari/", "firefox/", "edg/", "opera/",
+    ]
+    .iter()
+    .any(|v| value.contains(v))
+    {
+        "Browser"
+    } else {
+        "Unknown"
+    }
+}
+
 #[derive(Debug)]
 pub enum LogEvent {
     Tile {

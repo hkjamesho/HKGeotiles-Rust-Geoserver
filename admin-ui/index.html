@@ -52,6 +52,7 @@
         <button class="tab" data-panel="wfs">WFS</button>
         <button class="tab" data-panel="quota">Quotas</button>
         <button class="tab" data-panel="ua">UA incidents</button>
+        <button class="tab" data-panel="logs">Access logs</button>
         <button class="tab" data-panel="system">System</button>
       </nav>
       <p id="notice" role="status" aria-live="polite"></p>
@@ -125,6 +126,20 @@
         <div class="table-wrap"><table><thead><tr><th>Pattern</th><th>Note</th><th>Created</th><th>Actions</th></tr></thead><tbody id="ua-blocks-table"></tbody></table></div>
         <div class="section-heading"><div><h2>Incidents</h2><span id="incident-counts"></span></div><label>Status<select id="incident-status"><option value="all">All</option><option value="new">New</option><option value="reviewed">Reviewed</option><option value="ignored">Ignored</option><option value="blocked">Blocked</option></select></label></div>
         <div class="table-wrap"><table><thead><tr><th>Time</th><th>IP</th><th>User agent</th><th>Path</th><th>Status</th><th>Actions</th></tr></thead><tbody id="incidents-table"></tbody></table></div>
+      </section>
+      <section id="panel-logs" class="panel" hidden>
+        <div class="panel-heading"><div><h1>Access logs</h1><p>Tile and WFS requests with IP, time, usage, client type, and status.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
+        <div id="access-log-summary" class="log-summary"></div>
+        <form id="access-log-filter" class="toolbar">
+          <label>Service<select id="log-service"><option value="all">All services</option><option value="tile">Tiles</option><option value="wfs">WFS</option></select></label>
+          <label>Client type<select id="log-client-type"><option value="">All clients</option><option>Browser</option><option>GIS</option><option>Script</option><option>Bot</option><option>Unknown</option></select></label>
+          <label>Period<input id="log-days" type="number" min="1" max="365" value="7"></label>
+          <label>Rows<input id="log-limit" type="number" min="1" max="1000" value="200"></label>
+          <label>IP contains<input id="log-ip" placeholder="192.0.2"></label>
+          <button class="button secondary" type="submit">Apply</button>
+        </form>
+        <div class="table-wrap"><table><thead><tr><th>Time (UTC)</th><th>Service</th><th>IP / client</th><th>Target / request</th><th>Status</th><th>Bytes</th><th>User agent</th></tr></thead><tbody id="access-log-table"></tbody></table></div>
+        <div class="toolbar"><label>Prune records older than<input id="access-log-retention" type="number" min="1" max="3650" value="365"> days</label><button id="access-log-prune" class="button danger" type="button">Prune old logs</button></div>
       </section>
       <section id="panel-system" class="panel" hidden>
         <div class="panel-heading"><div><h1>System</h1><p>Runtime settings, diagnostics, and maintenance.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
