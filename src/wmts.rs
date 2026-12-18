@@ -121,7 +121,7 @@ fn parse_rest_col(value: &str) -> Option<u32> {
     if let Some((col, extension)) = value.rsplit_once('.') {
         if !matches!(
             extension.to_ascii_lowercase().as_str(),
-            "png" | "jpg" | "jpeg" | "pbf" | "mvt"
+            "png" | "jpg" | "jpeg" | "webp" | "pbf" | "mvt"
         ) {
             return None;
         }
@@ -401,6 +401,15 @@ mod tests {
         assert_eq!(parse_matrix("12"), Some(12));
         assert_eq!(parse_matrix("EPSG:3857:7"), Some(7));
         assert_eq!(parse_matrix("23"), None);
+    }
+
+    #[test]
+    fn parses_rest_tile_columns_with_advertised_formats() {
+        for extension in ["png", "jpg", "jpeg", "webp", "pbf", "mvt"] {
+            assert_eq!(parse_rest_col(&format!("835.{extension}")), Some(835));
+        }
+        assert_eq!(parse_rest_col("835.WEBP"), Some(835));
+        assert_eq!(parse_rest_col("835.gif"), None);
     }
 
     #[test]
