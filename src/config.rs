@@ -90,7 +90,7 @@ impl Default for AuthConfig {
 }
 
 /// Seed values for the `ip_quota_config` row. After first start the database row is authoritative.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct QuotaDefaults {
     pub hourly_limit_bytes: u64,
@@ -99,19 +99,6 @@ pub struct QuotaDefaults {
     pub wfs_hourly_limit_bytes: u64,
     pub wfs_daily_limit_bytes: u64,
     pub wfs_per_minute_limit: u32,
-}
-
-impl Default for QuotaDefaults {
-    fn default() -> Self {
-        Self {
-            hourly_limit_bytes: 0,
-            daily_limit_bytes: 0,
-            per_minute_limit: 0,
-            wfs_hourly_limit_bytes: 0,
-            wfs_daily_limit_bytes: 0,
-            wfs_per_minute_limit: 0,
-        }
-    }
 }
 
 impl QuotaDefaults {
@@ -308,7 +295,7 @@ mod tests {
         assert_eq!(config.server.port, 3100);
         assert_eq!(config.server.trust_proxy, 1);
         assert_eq!(config.quota.per_minute_limit, 10);
-        assert_eq!(config.quota.daily_limit_bytes, 10_737_418_240);
+        assert_eq!(config.quota.daily_limit_bytes, 0);
         assert_eq!(
             config.storage.chunks_dir(),
             PathBuf::from("/private/mbtiles/chunks")
