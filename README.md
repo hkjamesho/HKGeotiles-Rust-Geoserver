@@ -98,6 +98,29 @@ writable by that account.
 A local release archive for the current host can be built with
 `deploy/package.sh` after `cargo build --release --locked`.
 
+## Railway deployment
+
+Railway builds the repository with the included `Dockerfile` and checks
+`/health` for readiness. Deploy from this repository as a Docker service.
+
+1. Create a persistent Railway volume mounted at `/data`.
+2. Set `ADMIN_PASSWORD` to an initial password of at least 10 characters.
+3. Set `PUBLIC_URL` to the service's public HTTPS URL.
+4. Optionally set `TRUST_PROXY=1` (the Docker default) for Railway's reverse proxy.
+
+The container stores the SQLite database and uploaded data under `/data`:
+
+| Variable | Default |
+|---|---|
+| `MBTILES_DIR` | `/data/mbtiles` |
+| `GEOJSON_DIR` | `/data/geojson` |
+| `DB_PATH` | `/data/hkgeotiles.db` |
+| `CHUNKS_DIR` | `<MBTILES_DIR>/chunks` |
+
+Railway provides `PORT`; the server binds to `0.0.0.0` and overrides the
+configured port from that environment variable. Keep the volume mounted so
+catalogue data and uploaded files survive redeploys.
+
 ## Interfaces
 
 The public page at `/` refreshes server status, catalogue counts, preload
