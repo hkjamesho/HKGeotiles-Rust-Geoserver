@@ -84,7 +84,7 @@ function renderFiles(files) {
   $("#file-count").textContent = number(files.length);
   $("#mbtiles-list").classList.remove("loading-list");
   $("#mbtiles-list").innerHTML = files.length ? files.map((file) => `
-    <article class="file-row"><div><code>${escapeHtml(file.filename)}</code><span>${file.modified ? escapeHtml(file.modified) : "Modified time unavailable"}</span></div><strong>${bytes(file.sizeBytes)}</strong></article>`).join("") : '<p class="empty-state">No MBTiles files are present in server storage.</p>';
+    <article class="file-row"><div><code>${escapeHtml(file.filename)}</code><span>${file.modified ? escapeHtml(file.modified) : "Modified time unavailable"}</span></div><strong>${bytes(file.sizeBytes)}</strong></article>`).join("") : '<p class="empty-state">No published MBTiles files.</p>';
 }
 
 function renderStatus(status) {

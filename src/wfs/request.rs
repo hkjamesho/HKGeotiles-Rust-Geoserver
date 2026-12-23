@@ -310,7 +310,10 @@ fn parse_xml(body: &str, default_srs: Option<&str>) -> Result<XmlDoc, OwsError> 
             let mut attrs = Vec::new();
             for attr in e.attributes().flatten() {
                 let key = String::from_utf8_lossy(attr.key.local_name().as_ref()).into_owned();
-                let value = attr.unescape_value().map_err(xml_error)?.into_owned();
+                let value = attr
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                    .map_err(xml_error)?
+                    .into_owned();
                 attrs.push((key, value));
             }
             let attr = |key: &str| {
@@ -373,7 +376,7 @@ fn parse_xml(body: &str, default_srs: Option<&str>) -> Result<XmlDoc, OwsError> 
         }
         match event {
             Event::Text(text) => {
-                let text = text.unescape().map_err(xml_error)?.into_owned();
+                let text = text.xml10_content().map_err(xml_error)?.into_owned();
                 let current = stack.last().map(String::as_str).unwrap_or_default();
                 let parent = stack
                     .len()

@@ -8,7 +8,7 @@ use axum::{
 
 use crate::{
     error::{AppError, AppResult},
-    mbtiles::{extension_for_format, mime_for_format},
+    mbtiles::{extension_for_format, is_wmts_overzoom_format, mime_for_format},
     middleware::serde_urlencoded_pairs,
     ogc::OwsError,
     routes::{datasets::merged_meta, tiles::serve_dataset_tile},
@@ -201,7 +201,10 @@ async fn capabilities(state: &AppState, headers: &HeaderMap) -> AppResult<String
         };
         let meta = merged_meta(state, &runtime.segments).await;
         let bounds = meta.bounds.unwrap_or([113.8, 22.1, 114.5, 22.6]);
-        let limits = matrix_limits(state, &runtime, bounds, zoom).await?;
+        let mut limits = matrix_limits(state, &runtime, bounds, zoom).await?;
+        if is_wmts_overzoom_format(meta.format.as_deref()) {
+            limits = extend_raster_overzoom(limits, MAX_ZOOM);
+        }
         let title = match (name_en.is_empty(), name_zh.is_empty()) {
             (false, false) => format!("{name_en} / {name_zh}"),
             (false, true) => name_en,
@@ -398,6 +401,32 @@ async fn matrix_limits(
         .collect())
 }
 
+/// Advertise child tiles above the stored max zoom so clients can overzoom PNG/JPEG layers.
+pub fn extend_raster_overzoom(
+    mut limits: Vec<(u32, u64, u64, u64, u64)>,
+    max_zoom: u32,
+) -> Vec<(u32, u64, u64, u64, u64)> {
+    let Some(&(zoom, min_col, max_col, min_row, max_row)) = limits.iter().max_by_key(|item| item.0)
+    else {
+        return limits;
+    };
+    for z in (zoom + 1)..=max_zoom.min(MAX_ZOOM) {
+        let shift = z - zoom;
+        if shift >= 31 {
+            break;
+        }
+        let span = (1u64 << z).saturating_sub(1);
+        limits.push((
+            z,
+            (min_col << shift).min(span),
+            ((max_col + 1) << shift).saturating_sub(1).min(span),
+            (min_row << shift).min(span),
+            ((max_row + 1) << shift).saturating_sub(1).min(span),
+        ));
+    }
+    limits
+}
+
 /// Column/row range covering `bounds` (lon/lat) at zoom `z`: (min_col, max_col, min_row, max_row).
 pub fn tile_limits(bounds: [f64; 4], z: u32) -> (u64, u64, u64, u64) {
     let n = 1u64 << z;
@@ -434,6 +463,21 @@ mod tests {
         }
         assert_eq!(parse_rest_col("835.WEBP"), Some(835));
         assert_eq!(parse_rest_col("835.gif"), None);
+    }
+
+    #[test]
+    fn wmts_overzoom_includes_webp_but_not_vector() {
+        assert!(is_wmts_overzoom_format(Some("webp")));
+        assert!(is_wmts_overzoom_format(Some("image/webp")));
+        assert!(is_wmts_overzoom_format(Some("png")));
+        assert!(!is_wmts_overzoom_format(Some("pbf")));
+    }
+
+    #[test]
+    fn overzoom_limits_scale_the_native_envelope() {
+        let limits = extend_raster_overzoom(vec![(10, 835, 837, 445, 447)], 12);
+        assert_eq!(limits[1], (11, 1670, 1675, 890, 895));
+        assert_eq!(limits[2], (12, 3340, 3351, 1780, 1791));
     }
 
     #[test]

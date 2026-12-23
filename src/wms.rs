@@ -15,10 +15,11 @@ use image::{DynamicImage, RgbaImage, imageops::FilterType};
 use crate::{
     error::AppResult,
     logwriter::LogEvent,
+    mbtiles::{TileFormat, is_png_jpeg_format},
     middleware::serde_urlencoded_pairs,
     ogc::{CrsKind, classify_crs},
     quota::QuotaScope,
-    routes::{datasets::merged_meta, enforce_quota, user_agent},
+    routes::{datasets::merged_meta, enforce_quota, tiles::overzoom_raster_tile, user_agent},
     state::AppState,
     util::{ClientIp, KvParams, base_url, now_ms, xml_escape, xyz_to_tms_y},
 };
@@ -133,7 +134,7 @@ async fn published_layers(state: &AppState) -> AppResult<Vec<WmsLayer>> {
             continue;
         };
         let meta = merged_meta(state, &runtime.segments).await;
-        if is_vector_format(meta.format.as_deref()) {
+        if !is_png_jpeg_format(meta.format.as_deref()) {
             continue;
         }
         let dataset = state
@@ -167,11 +168,21 @@ async fn published_layers(state: &AppState) -> AppResult<Vec<WmsLayer>> {
     Ok(layers)
 }
 
-fn is_vector_format(format: Option<&str>) -> bool {
-    matches!(
-        format.map(|f| f.to_ascii_lowercase()).as_deref(),
-        Some("pbf" | "mvt" | "application/vnd.mapbox-vector-tile" | "application/x-protobuf")
-    )
+fn wms_image_format(value: Option<&str>) -> Result<bool, (&'static str, String)> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(false);
+    };
+    let format = value.to_ascii_lowercase();
+    if format == "image/png" || format == "png" {
+        return Ok(false);
+    }
+    if matches!(format.as_str(), "image/jpeg" | "image/jpg" | "jpeg" | "jpg") {
+        return Ok(true);
+    }
+    Err((
+        "InvalidParameterValue",
+        "FORMAT must be image/png or image/jpeg".into(),
+    ))
 }
 
 async fn capabilities(state: &AppState, headers: &HeaderMap, version: &str) -> AppResult<String> {
@@ -225,7 +236,7 @@ fn capabilities_130(title: &str, abstract_: &str, base: &str, layers: &[WmsLayer
         <DCPType><HTTP><Get><OnlineResource xlink:href="{base_x}/api/wms?"/></Get></HTTP></DCPType>
       </GetCapabilities>
       <GetMap>
-        <Format>image/png</Format>
+        <Format>image/png<PNG and JPEG MBTiles layers. GetMap accepts image/png and image/jpeg. Views past the stored max zoom are resampled from the parent tile
         <Format>image/jpeg</Format>
         <DCPType><HTTP><Get><OnlineResource xlink:href="{base_x}/api/wms?"/></Get></HTTP></DCPType>
       </GetMap>
@@ -363,22 +374,15 @@ async fn get_map(
         ));
     }
     let (width, height) = parse_size(params)?;
-    let crs =
-        params
-            .get("CRS")
-            .or_else(|| params.get("SRS"))
-            .unwrap_or(if version.starts_with("1.3") {
-                "EPSG:4326"
-            } else {
-                "EPSG:4326"
-            });
+    let crs = params
+        .get("CRS")
+        .or_else(|| params.get("SRS"))
+        .unwrap_or("EPSG:4326");
     let bbox = parse_bbox(params.get("BBOX").unwrap_or(""))?;
     let mercator = request_bbox_to_mercator(bbox, version, crs)
         .map_err(|text| ("InvalidParameterValue", text))?;
     let mercator = clip_mercator(mercator).map_err(|text| ("InvalidParameterValue", text))?;
-    let jpeg = params.get("FORMAT").is_some_and(|format| {
-        format.to_ascii_lowercase().contains("jpeg") || format.to_ascii_lowercase().contains("jpg")
-    });
+    let jpeg = wms_image_format(params.get("FORMAT"))?;
     let transparent = params
         .get("TRANSPARENT")
         .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1");
@@ -472,6 +476,7 @@ async fn collect_tiles(
     for row in min_row..=max_row {
         for col in min_col..=max_col {
             let tms_y = xyz_to_tms_y(zoom, row);
+            let mut placed = None;
             for filename in &layer.files {
                 let fetched = state
                     .mbtiles
@@ -482,11 +487,21 @@ async fn collect_tiles(
                 let Some(data) = data.filter(|data| !data.is_empty()) else {
                     continue;
                 };
-                if image::load_from_memory(&data).is_err() {
-                    continue;
+                if matches!(
+                    TileFormat::detect(&data),
+                    TileFormat::Png | TileFormat::Jpeg
+                ) {
+                    placed = Some(data);
+                    break;
                 }
+            }
+            if placed.is_none() {
+                placed = overzoom_raster_tile(state, &layer.files, zoom, col, row)
+                    .await
+                    .map_err(|err| ("NoApplicableCode", err.message().to_owned()))?;
+            }
+            if let Some(data) = placed {
                 out.push(PlacedTile { data, col, row });
-                break;
             }
         }
     }
@@ -737,6 +752,15 @@ mod tests {
         assert!(axis_lat_first("1.3.0", "EPSG:4326"));
         assert!(!axis_lat_first("1.1.1", "EPSG:4326"));
         assert!(!axis_lat_first("1.3.0", "CRS:84"));
+    }
+
+    #[test]
+    fn get_map_accepts_only_png_and_jpeg() {
+        assert!(!wms_image_format(None).unwrap());
+        assert!(!wms_image_format(Some("image/png")).unwrap());
+        assert!(wms_image_format(Some("image/jpeg")).unwrap());
+        assert!(wms_image_format(Some("IMAGE/JPG")).unwrap());
+        assert!(wms_image_format(Some("image/webp")).is_err());
     }
 
     #[test]

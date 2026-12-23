@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::{
     Json,
@@ -159,6 +159,17 @@ pub fn get_dataset(conn: &Connection, id: &str) -> AppResult<Option<Dataset>> {
     Ok(stmt.query_row([id], Dataset::from_row).optional()?)
 }
 
+fn redact_unpublished_storage(mut dataset: Dataset) -> Dataset {
+    if dataset.wmts_enabled {
+        return dataset;
+    }
+    dataset.mbtiles_filename = None;
+    if dataset.tile_url.contains("/api/tiles/") {
+        dataset.tile_url.clear();
+    }
+    dataset
+}
+
 pub async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<Dataset>>> {
     let datasets = state
         .db
@@ -168,8 +179,49 @@ pub async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<Dataset>>
                 "WHERE is_hidden = 0 ORDER BY sort_order, name_en COLLATE NOCASE",
             )
         })
-        .await?;
+        .await?
+        .into_iter()
+        .map(redact_unpublished_storage)
+        .collect();
     Ok(Json(datasets))
+}
+
+const PUBLISHED_MBTILES_SQL: &str = "SELECT m.mbtiles_filename FROM dataset_mbtiles m
+     JOIN datasets d ON d.id = m.dataset_id
+     WHERE d.wmts_enabled = 1 AND d.is_hidden = 0
+     UNION
+     SELECT mbtiles_filename FROM datasets
+     WHERE wmts_enabled = 1 AND is_hidden = 0
+       AND mbtiles_filename IS NOT NULL AND mbtiles_filename != ''";
+
+pub fn published_mbtiles_names(conn: &Connection) -> AppResult<HashSet<String>> {
+    let mut stmt = conn.prepare_cached(PUBLISHED_MBTILES_SQL)?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub async fn is_published_mbtiles_file(state: &AppState, filename: &str) -> AppResult<bool> {
+    let filename = filename.to_owned();
+    state
+        .db
+        .call(move |conn| {
+            use rusqlite::OptionalExtension;
+            let found: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM dataset_mbtiles m
+                     JOIN datasets d ON d.id = m.dataset_id
+                     WHERE m.mbtiles_filename = ?1 AND d.wmts_enabled = 1 AND d.is_hidden = 0
+                     UNION
+                     SELECT 1 FROM datasets
+                     WHERE mbtiles_filename = ?1 AND wmts_enabled = 1 AND is_hidden = 0
+                     LIMIT 1",
+                    [&filename],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(found.is_some())
+        })
+        .await
 }
 
 pub async fn featured(State(state): State<AppState>) -> AppResult<Json<Vec<Dataset>>> {
@@ -181,7 +233,10 @@ pub async fn featured(State(state): State<AppState>) -> AppResult<Json<Vec<Datas
                 "WHERE is_hidden = 0 AND is_featured = 1 ORDER BY featured_order, sort_order",
             )
         })
-        .await?;
+        .await?
+        .into_iter()
+        .map(redact_unpublished_storage)
+        .collect();
     Ok(Json(datasets))
 }
 
@@ -320,8 +375,10 @@ async fn engagement(
 
 /// `.mbtiles` files present in the storage directory.
 pub async fn mbtiles_index(State(state): State<AppState>) -> AppResult<Json<Value>> {
+    let published = state.db.call(|conn| published_mbtiles_names(conn)).await?;
     let dir = state.config.storage.mbtiles_dir.clone();
-    let files = tokio::task::spawn_blocking(move || list_mbtiles_files(&dir)).await??;
+    let mut files = tokio::task::spawn_blocking(move || list_mbtiles_files(&dir)).await??;
+    files.retain(|file| published.contains(&file.filename));
     Ok(Json(json!({ "files": files })))
 }
 
@@ -387,13 +444,18 @@ pub async fn tilejson(
         ));
     }
     let meta = merged_meta(&state, &runtime.segments).await;
-    let (min_zoom, max_zoom) = runtime.zoom_range().unwrap_or((0, 22));
+    let (min_zoom, native_max) = runtime.zoom_range().unwrap_or((0, 22));
+    let max_zoom = if crate::mbtiles::is_png_jpeg_format(meta.format.as_deref()) {
+        native_max.max(22)
+    } else {
+        native_max
+    };
     let base = base_url(&state.config, &headers);
     let bounds = meta.bounds.unwrap_or([113.8, 22.1, 114.5, 22.6]);
     let center = meta.center.unwrap_or([
         (bounds[0] + bounds[2]) / 2.0,
         (bounds[1] + bounds[3]) / 2.0,
-        f64::from(min_zoom.max(10).min(max_zoom)),
+        f64::from(min_zoom.max(10).min(native_max)),
     ]);
     let mut doc = json!({
         "tilejson": "2.2.0",
@@ -584,6 +646,24 @@ pub async fn geojson(
         .file
         .filter(|f| is_valid_geojson_filename(f))
         .ok_or_else(|| AppError::bad_request("a valid ?file= GeoJSON name is required"))?;
+    let filename = file.clone();
+    let active = state
+        .db
+        .call(move |conn| {
+            use rusqlite::OptionalExtension;
+            let found: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM wfs_layers WHERE filename = ?1 AND is_active = 1 LIMIT 1",
+                    [&filename],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(found.is_some())
+        })
+        .await?;
+    if !active {
+        return Err(AppError::not_found("file not found"));
+    }
     enforce_quota(&state, QuotaScope::Wfs, ip)?;
     let path = state.config.storage.geojson_dir.join(&file);
     let size = tokio::fs::metadata(&path)

@@ -7,7 +7,7 @@ use std::{collections::HashMap, net::IpAddr};
 
 use axum::{
     Json, Router,
-    extract::{FromRequest, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, Request, State},
     http::{HeaderMap, HeaderValue, Method, header},
     middleware::from_fn_with_state,
     response::{IntoResponse, Redirect, Response},
@@ -51,7 +51,12 @@ pub fn router(state: AppState) -> Router {
             "/api/wmts/{layer}/{matrix}/{row}/{col}",
             get(wmts::rest_tile),
         )
-        .route("/api/wfs", get(wfs::get_handler).post(wfs::post_handler))
+        .route(
+            "/api/wfs",
+            get(wfs::get_handler)
+                .post(wfs::post_handler)
+                .layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
         .route("/api/wfs/layers", get(wfs::layers))
         .route("/api/datasets", get(datasets::list))
         .route("/api/datasets/available", get(datasets::available))

@@ -246,6 +246,34 @@ impl AppState {
                     defaults.wfs_per_minute_limit
                 ],
             )?;
+            // Installs created before the schema defaults were applied stored an
+            // all-zero row, which disables every limit. Leave a partial zero
+            // alone: a single 0 still means that one window is unlimited.
+            conn.execute(
+                "UPDATE ip_quota_config
+                 SET hourly_limit_bytes = ?1,
+                     daily_limit_bytes = ?2,
+                     per_minute_limit = ?3,
+                     wfs_hourly_limit_bytes = ?4,
+                     wfs_daily_limit_bytes = ?5,
+                     wfs_per_minute_limit = ?6,
+                     updated_at = datetime('now')
+                 WHERE id = 1
+                   AND hourly_limit_bytes = 0
+                   AND daily_limit_bytes = 0
+                   AND per_minute_limit = 0
+                   AND wfs_hourly_limit_bytes = 0
+                   AND wfs_daily_limit_bytes = 0
+                   AND wfs_per_minute_limit = 0",
+                rusqlite::params![
+                    defaults.hourly_limit_bytes as i64,
+                    defaults.daily_limit_bytes as i64,
+                    defaults.per_minute_limit,
+                    defaults.wfs_hourly_limit_bytes as i64,
+                    defaults.wfs_daily_limit_bytes as i64,
+                    defaults.wfs_per_minute_limit
+                ],
+            )?;
             Ok(())
         })?;
         let (logs, logs_handle) = LogWriter::spawn(db.clone());

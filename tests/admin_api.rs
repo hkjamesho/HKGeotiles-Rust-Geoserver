@@ -624,5 +624,69 @@ async fn wfs_bbox_filter_and_paged_feature_id_return_valid_statuses() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/geojson?file=points.geojson",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE wfs_layers SET is_active = 0 WHERE id = 'poi-id'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/geojson?file=points.geojson",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::write(
+        state.config.storage.mbtiles_dir.join("secret.mbtiles"),
+        b"not a tileset",
+    )
+    .unwrap();
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO datasets (id, name_en, mbtiles_filename, wmts_enabled, is_hidden)
+                 VALUES ('unpublished', 'Unpublished', 'secret.mbtiles', 0, 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (status, catalogue) = call(&app, "GET", "/api/datasets", None, Body::empty(), None).await;
+    assert_eq!(status, StatusCode::OK, "{catalogue}");
+    assert!(
+        !catalogue.to_string().contains("secret.mbtiles"),
+        "{catalogue}"
+    );
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/tiles/secret.mbtiles/0/0/0",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     background.shutdown(&state).await;
 }

@@ -153,16 +153,16 @@ readable at `GET /api/csdi/layers`, filtered by the stored
 | GET | `/` | Public operations page |
 | GET | `/health` | Readiness check, including SQLite, version, and uptime |
 | GET | `/api/status` | Public runtime counts: datasets, tiles, WFS, preload, and storage |
-| GET | `/api/tiles/{filename}/{z}/{x}/{y}` | XYZ tile from a named MBTiles file |
+| GET | `/api/tiles/{filename}/{z}/{x}/{y}` | XYZ tile from a published dataset's MBTiles file |
 | GET | `/api/tiles/dataset/{dataset_id}/{z}/{x}/{y}` | Tile from the matching dataset zoom segment |
 | GET | `/api/datasets` | Public, non-hidden catalogue |
 | GET | `/api/datasets/available` | Public MBTiles datasets, segments, and ready-to-use URLs |
 | GET | `/api/datasets/featured` | Public featured datasets, ordered by `featured_order` |
 | POST | `/api/datasets/view`, `/api/datasets/like` | Increment engagement counts |
-| GET | `/api/mbtiles/index` | Files present in MBTiles storage |
+| GET | `/api/mbtiles/index` | Published MBTiles files |
 | GET | `/api/mbtiles/tilejson/{dataset_id}` | TileJSON for a dataset |
 | GET | `/api/csdi/layers` | Active CSDI catalogue entries already stored in SQLite |
-| GET | `/api/geojson?file=...` | Publicly serve a safe stored GeoJSON file |
+| GET | `/api/geojson?file=...` | GeoJSON for an active WFS layer |
 | GET | `/api/wms` | WMS 1.1.1 / 1.3.0 GetCapabilities and GetMap for published raster layers |
 | GET | `/api/wmts` | WMTS capabilities or KVP GetTile |
 | GET | `/api/wmts/{layer}/{matrix}/{row}/{col}[.ext]` | WMTS REST tile; extension is optional |
@@ -186,6 +186,10 @@ connect and add a layer. The bare `/api/wmts` URL also works with QGIS.
 For WMS, use `https://your-server/api/wms?SERVICE=WMS&REQUEST=GetCapabilities`
 (1.3.0 `EPSG:4326` is latitude, longitude; `EPSG:3857` is metres).
 For XYZ, use `https://your-server/api/tiles/dataset/{id}/{z}/{x}/{y}.png`.
+WMS GetMap accepts only `image/png` and `image/jpeg`. PNG and JPEG layers
+overzoom on WMS and XYZ. WMTS overzooms PNG, JPEG, and WebP: requests past
+the stored max zoom are resampled from the parent tile instead of returning
+an empty tile. Vector tiles are not resampled.
 Capabilities can be cached for up to five minutes after changing a dataset.
 QGIS's WMS/WMTS raster provider needs raster tiles; vector (PBF/MVT) tiles
 require a compatible vector-tile client and styling.
@@ -219,7 +223,10 @@ The admin API provides:
 * WFS GeoJSON upload, layer CRUD, bandwidth, and WFS quota management
   (`/wfs/*`).
 * Tile and WFS quotas, active bans, and CIDR blocks (`/mbtiles/quota`,
-  `/wfs/quota`). A limit of `0` means unlimited.
+  `/wfs/quota`). A limit of `0` means unlimited. New databases start at
+  512 MiB/hour and 10 GiB/day for tiles, 60 tile requests/minute, 500 MiB/hour
+  and 2 GiB/day for WFS, and 30 WFS requests/minute. WFS GetFeature defaults
+  to 10,000 features.
 * User-agent block patterns, toggle, incident review, and SSE stream
   (`/ua-blocks`, `/ua-incidents`, `/ua-live`). OGC, health, and admin paths
   are exempt from user-agent blocking.

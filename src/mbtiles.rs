@@ -419,6 +419,24 @@ pub fn extension_for_format(format: Option<&str>) -> &'static str {
     }
 }
 
+/// WMS compositing accepts only PNG and JPEG.
+/// Missing metadata is treated as PNG, which is the MBTiles default.
+pub fn is_png_jpeg_format(format: Option<&str>) -> bool {
+    matches!(
+        format.map(str::to_ascii_lowercase).as_deref(),
+        None | Some("png" | "jpg" | "jpeg" | "image/png" | "image/jpeg" | "image/jpg")
+    )
+}
+
+/// WMTS can resample PNG, JPEG, and WebP parents. Vector formats are excluded.
+pub fn is_wmts_overzoom_format(format: Option<&str>) -> bool {
+    is_png_jpeg_format(format)
+        || matches!(
+            format.map(str::to_ascii_lowercase).as_deref(),
+            Some("webp" | "image/webp")
+        )
+}
+
 pub const CACHE_HIT: &str = "public, max-age=86400";
 pub const CACHE_EMPTY: &str = "public, max-age=3600";
 

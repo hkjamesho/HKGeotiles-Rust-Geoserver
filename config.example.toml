@@ -18,12 +18,13 @@ db_path = "private/hkgeotiles.db"
 session_ttl_secs = 43200
 
 [quota]
-hourly_limit_bytes = 0
-daily_limit_bytes = 0
-per_minute_limit = 0
-wfs_hourly_limit_bytes = 0
-wfs_daily_limit_bytes = 0
-wfs_per_minute_limit = 0
+# These match the database defaults. A single limit of 0 still means unlimited.
+hourly_limit_bytes = 536870912
+daily_limit_bytes = 10737418240
+per_minute_limit = 60
+wfs_hourly_limit_bytes = 524288000
+wfs_daily_limit_bytes = 2147483648
+wfs_per_minute_limit = 30
 
 [rollup]
 interval_secs = 3600
@@ -42,4 +43,4 @@ service_abstract = "Hong Kong map tiles and vector features"
 namespace_prefix = "hkgeotiles"
 namespace_uri = "urn:hkgeotiles"
 # 0 means no additional feature cap.
-wfs_max_features = 0
+wfs_max_features = 10000
