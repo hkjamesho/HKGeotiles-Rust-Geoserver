@@ -87,6 +87,7 @@ th { color: #496070; background: #f7fafb; font-size: .83rem; }
 td { max-width: 300px; overflow-wrap: anywhere; }
 tr:last-child td { border-bottom: 0; }
 td .button { margin: .1rem; }
+.service-links { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
 .row-actions { min-width: 150px; }
 .table-description { max-width: 380px; margin: .35rem 0 0; color: #647684; font-size: .85rem; white-space: normal; }
 .button:disabled { cursor: wait; opacity: .6; }

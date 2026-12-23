@@ -61,11 +61,25 @@ pub fn parse_xyz(z: &str, x: &str, y: &str) -> AppResult<(u32, u32, u32)> {
     let coords = (
         parse_tile_coord(z),
         parse_tile_coord(x),
-        parse_tile_coord(y),
+        parse_tile_coord(strip_tile_extension(y)),
     );
     match coords {
         (Some(z), Some(x), Some(y)) if validate_tile(z, x, y) => Ok((z, x, y)),
         _ => Err(AppError::bad_request("invalid tile coordinates")),
+    }
+}
+
+fn strip_tile_extension(value: &str) -> &str {
+    let Some((stem, extension)) = value.rsplit_once('.') else {
+        return value;
+    };
+    if matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp"
+    ) {
+        stem
+    } else {
+        value
     }
 }
 
@@ -83,7 +97,8 @@ pub async fn serve_dataset_tile(
     }
     enforce_quota(state, QuotaScope::Tile, ip)?;
     let runtime = state.catalog.get(dataset_id).await?;
-    if !runtime.exists || (require_wmts && !runtime.wmts_enabled) {
+    let _ = require_wmts;
+    if !runtime.exists || runtime.is_hidden || !runtime.wmts_enabled {
         return Ok(tile_not_found_response("dataset not found"));
     }
     let files: Vec<String> = runtime

@@ -72,6 +72,9 @@ pub fn ua_exempt(path: &str) -> bool {
         || path.starts_with("/api/wfs/")
         || path == "/api/wmts"
         || path.starts_with("/api/wmts/")
+        || path == "/api/wms"
+        || path.starts_with("/api/wms/")
+        || path.starts_with("/api/tiles/dataset/")
         || path == "/admin"
         || path.starts_with("/admin/")
         || path.starts_with("/api/admin")
@@ -252,6 +255,8 @@ mod tests {
     fn ogc_and_admin_paths_are_exempt() {
         assert!(ua_exempt("/api/wfs"));
         assert!(ua_exempt("/api/wmts/layer/1/2/3.png"));
+        assert!(ua_exempt("/api/wms"));
+        assert!(ua_exempt("/api/tiles/dataset/map/1/2/3.png"));
         assert!(ua_exempt("/api/admin/datasets"));
         assert!(!ua_exempt("/api/tiles/a.mbtiles/1/2/3"));
         assert!(!ua_exempt("/api/wfsx"));

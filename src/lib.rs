@@ -18,6 +18,7 @@ pub mod stats;
 pub mod tilepreload;
 pub mod util;
 pub mod wfs;
+pub mod wms;
 pub mod wmts;
 
 use std::net::SocketAddr;

@@ -181,11 +181,11 @@ async function loadPanel(name) {
     for (const row of rows) datasetRows.set(row.id, row);
     $("#datasets-table").innerHTML = rows.map((row) => `<tr>
       <td><code>${escapeHtml(row.id)}</code></td>
-      <td><strong>${escapeHtml(row.nameEn || "Unnamed")}</strong><br>${escapeHtml(row.nameZh || "")}<p class="table-description">${escapeHtml(row.description || "")}</p></td>
-      <td>${escapeHtml(row.sourceType)}</td><td>${escapeHtml(row.status)}</td>
+      <td><strong>${escapeHtml(row.nameEn || "Unnamed")}</strong><br>${escapeHtml(row.nameZh || "")}<p class="table-description">${escapeHtml(row.description || "")}</p>${serviceLinks(row.id)}</td>
+      <td>${escapeHtml(row.sourceType)}</td><td>${row.wmtsEnabled && !row.isHidden ? "Published" : "Off"}</td><td>${escapeHtml(row.status)}</td>
       <td>${row.isHidden ? "Yes" : "No"}</td><td>${row.isFeatured ? "Yes" : "No"}</td>
       <td class="row-actions"><button class="button secondary" data-edit-dataset="${escapeHtml(row.id)}">Edit</button>
-        <button class="button secondary" data-wmts-toggle="${escapeHtml(row.id)}" data-enabled="${!row.wmtsEnabled}">${row.wmtsEnabled ? "Disable WMTS" : "Enable WMTS"}</button>
+        <button class="button secondary" data-wmts-toggle="${escapeHtml(row.id)}" data-enabled="${!row.wmtsEnabled}">${row.wmtsEnabled ? "Unpublish tiles" : "Publish tiles"}</button>
         <button class="button danger" data-delete-catalogue="${escapeHtml(row.id)}">Delete</button></td></tr>`).join("");
     $$("[data-edit-dataset]").forEach((button) => button.addEventListener("click", () => {
       openDatasetEditor(datasetRows.get(button.dataset.editDataset), "/datasets");
@@ -193,7 +193,7 @@ async function loadPanel(name) {
     $$("[data-wmts-toggle]").forEach((button) => button.addEventListener("click", async () => {
       try {
         await request("/datasets", {method: "PATCH", body: {id: button.dataset.wmtsToggle, wmtsEnabled: button.dataset.enabled === "true"}});
-        notify(`WMTS ${button.dataset.enabled === "true" ? "enabled" : "disabled"}.`);
+        notify(button.dataset.enabled === "true" ? "Tiles published to WMTS, WMS, and XYZ." : "Tiles unpublished.");
         await loadPanel("datasets");
       } catch (error) { showError(error); }
     }));
@@ -216,7 +216,7 @@ async function loadPanel(name) {
       const zooms = segments.map((segment) => `${segment.zoomMin}–${segment.zoomMax}`).join(", ");
       const datasetId = row.id || "";
       const datasetName = row.nameEn || row.nameZh || datasetId;
-      return `<tr><td><strong>${escapeHtml(datasetName)}</strong><br><code>${escapeHtml(datasetId)}</code><p class="table-description">${escapeHtml(row.description || "")}</p></td>
+      return `<tr><td><strong>${escapeHtml(datasetName)}</strong><br><code>${escapeHtml(datasetId)}</code><p class="table-description">${escapeHtml(row.description || "")}</p>${serviceLinks(datasetId)}<p class="table-description">${row.wmtsEnabled && !row.isHidden ? "Published to WMTS, WMS, and XYZ" : "Not published"}</p></td>
         <td>${segments.length}</td><td>${formatBytes(row.totalBytes)}</td><td>${escapeHtml(zooms || "—")}</td>
         <td class="row-actions"><button class="button secondary" data-edit-mbtiles="${escapeHtml(datasetId)}">Edit metadata</button>
           <button class="button secondary" data-manage-segments="${escapeHtml(datasetId)}">Manage segments</button>
@@ -463,6 +463,36 @@ function setFormValues(form, values) {
   }
 }
 
+function serviceUrls(id) {
+  const origin = window.location.origin;
+  return {
+    wmts: `${origin}/api/wmts?SERVICE=WMTS&REQUEST=GetCapabilities`,
+    wms: `${origin}/api/wms?SERVICE=WMS&REQUEST=GetCapabilities`,
+    xyz: `${origin}/api/tiles/dataset/${id}/{z}/{x}/{y}.png`
+  };
+}
+
+function serviceLinks(id) {
+  const links = serviceUrls(id);
+  return `<div class="service-links">
+    <button class="button secondary" type="button" data-copy="${escapeHtml(links.wmts)}">Copy WMTS</button>
+    <button class="button secondary" type="button" data-copy="${escapeHtml(links.wms)}">Copy WMS</button>
+    <button class="button secondary" type="button" data-copy="${escapeHtml(links.xyz)}">Copy XYZ</button>
+  </div>`;
+}
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-copy]");
+  if (!button?.dataset.copy) return;
+  event.preventDefault();
+  try {
+    await navigator.clipboard.writeText(button.dataset.copy);
+    notify("Copied service URL.");
+  } catch {
+    notify("Copy failed.", true);
+  }
+});
+
 function formatBytes(bytes) {
   const size = Number(bytes || 0);
   if (size < 1024) return `${size} B`;
@@ -617,7 +647,10 @@ $("#upload-form").addEventListener("submit", async (event) => {
     };
     const result = await request("/mbtiles/upload-assemble", {method: "POST", body});
     progress.value = 100;
-    status.textContent = `Uploaded ${result.filename} (${formatBytes(result.fileSize)}).`;
+    const publishedId = $("#dataset-id").value.trim();
+    const links = serviceUrls(publishedId);
+    status.textContent = `Uploaded ${result.filename} (${formatBytes(result.fileSize)}). Published ${publishedId}. WMTS ${links.wmts} · WMS ${links.wms} · XYZ ${links.xyz}`;
+    notify(`Published ${publishedId} to WMTS, WMS, and XYZ.`);
     await loadPanel("mbtiles");
   } catch (error) {
     status.textContent = error.message;

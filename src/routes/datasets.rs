@@ -193,6 +193,10 @@ struct AvailableDataset {
     segments: Vec<Segment>,
     tile_json_url: String,
     xyz_url: String,
+    xyz_url_png: String,
+    wmts_capabilities_url: String,
+    wms_capabilities_url: String,
+    wmts_rest_template: String,
 }
 
 /// MBTiles-backed datasets with their zoom segments and ready-to-use URLs.
@@ -206,7 +210,7 @@ pub async fn available(
         .call(|conn| {
             let datasets = query_datasets(
                 conn,
-                "WHERE is_hidden = 0 AND (source_type = 'mbtiles'
+                "WHERE is_hidden = 0 AND wmts_enabled = 1 AND (source_type = 'mbtiles'
                    OR EXISTS (SELECT 1 FROM dataset_mbtiles m WHERE m.dataset_id = datasets.id))
                  ORDER BY sort_order, name_en COLLATE NOCASE",
             )?;
@@ -225,6 +229,14 @@ pub async fn available(
             serde_json::to_value(AvailableDataset {
                 tile_json_url: format!("{base}/api/mbtiles/tilejson/{id}"),
                 xyz_url: format!("{base}/api/tiles/dataset/{id}/{{z}}/{{x}}/{{y}}"),
+                xyz_url_png: format!("{base}/api/tiles/dataset/{id}/{{z}}/{{x}}/{{y}}.png"),
+                wmts_capabilities_url: format!(
+                    "{base}/api/wmts?SERVICE=WMTS&REQUEST=GetCapabilities"
+                ),
+                wms_capabilities_url: format!("{base}/api/wms?SERVICE=WMS&REQUEST=GetCapabilities"),
+                wmts_rest_template: format!(
+                    "{base}/api/wmts/{id}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png"
+                ),
                 dataset,
                 segments,
             })
@@ -368,8 +380,11 @@ pub async fn tilejson(
         .await?
         .ok_or_else(|| AppError::not_found("dataset not found"))?;
     let runtime = state.catalog.get(&dataset_id).await?;
-    if runtime.segments.is_empty() {
-        return Err(AppError::not_found("dataset has no MBTiles segments"));
+    if !runtime.exists || runtime.is_hidden || !runtime.wmts_enabled || runtime.segments.is_empty()
+    {
+        return Err(AppError::not_found(
+            "dataset has no published MBTiles segments",
+        ));
     }
     let meta = merged_meta(&state, &runtime.segments).await;
     let (min_zoom, max_zoom) = runtime.zoom_range().unwrap_or((0, 22));

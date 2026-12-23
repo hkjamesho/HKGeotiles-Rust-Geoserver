@@ -1,8 +1,8 @@
 [package]
 name = "hkgeotiles-server"
-version = "1.1.2"
+version = "1.2.0"
 edition = "2024"
-description = "Standalone MBTiles, WMTS and WFS server for HK GeoTiles with an embedded admin panel"
+description = "Standalone MBTiles, WMTS, WMS and WFS server for HK GeoTiles with an embedded admin panel"
 
 [lib]
 name = "hkgeotiles_server"

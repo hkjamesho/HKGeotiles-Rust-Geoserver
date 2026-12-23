@@ -1,6 +1,6 @@
 # HK GeoTiles Rust Geoserver
 
-Version 1.1.1. Standalone Axum server for MBTiles, OGC WMTS 1.0 and WFS 2.0,
+Version 1.2.0. Standalone Axum server for MBTiles, OGC WMTS 1.0, WMS 1.3.0 and WFS 2.0,
 with a SQLite catalogue, an embedded public operations page, and an embedded
 administrator interface. The server stores its application database, uploaded
 MBTiles and WFS GeoJSON in configurable local directories. It does not require
@@ -17,7 +17,7 @@ They are not part of the published source tree.
 
 Prebuilt binaries are published for Linux (x86_64/aarch64, glibc), macOS
 (Apple silicon/Intel) and Windows (x64) when a `v*` tag is pushed. The tag
-must match `version` in `Cargo.toml` (`v1.1.1` for this tree). The installers
+must match `version` in `Cargo.toml` (`v1.2.0` for this tree). The installers
 verify the SHA-256 checksum, write a starter config with absolute paths, and
 prompt for the admin password.
 
@@ -45,7 +45,7 @@ irm https://raw.githubusercontent.com/hkjamesho/HKGeotiles-Rust-Geoserver/main/i
 | Data | `/var/lib/hkgeotiles` | `~/.local/share/hkgeotiles` | `…/HKGeoTiles/data` | `%ProgramData%\HKGeoTiles` / `%LOCALAPPDATA%\HKGeoTiles` |
 | Service | systemd unit | systemd `--user` | launchd LaunchAgent | startup task (SYSTEM) / logon Run entry |
 
-Options: `--version v1.1.1` / `-Version`, `--service` / `-Service`,
+Options: `--version v1.2.0` / `-Version`, `--service` / `-Service`,
 `--from-source` / `-FromSource` (needs Rust), `--port`, `--host`,
 `--no-password` / `-NoPassword`, `--prefix` / `-InstallDir`, and
 `--uninstall [--purge]` / `-Uninstall [-Purge]`. Re-running the installer
@@ -53,7 +53,7 @@ upgrades the binary, keeps the config and database, and restarts a running
 service. Both scripts are plain text; read them before piping to a shell.
 
 Releases are built by `.github/workflows/release.yml`: bump `version` in
-`Cargo.toml`, then push a matching tag (`git tag v1.1.1 && git push origin v1.1.1`).
+`Cargo.toml`, then push a matching tag (`git tag v1.2.0 && git push origin v1.2.0`).
 
 ## Build and run
 
@@ -134,7 +134,7 @@ The administrator application at `/admin/` has these sections:
 | Section | What it manages |
 |---|---|
 | Overview | Catalogue counts, uptime, log writer, and live user-agent events |
-| Datasets | Public catalogue metadata, visibility, featured flag, and WMTS enablement |
+| Datasets | Public catalogue metadata, visibility, featured flag, and tile publication |
 | MBTiles | Segments, chunked upload, orphan files, and disk usage |
 | WFS | GeoJSON layer upload, metadata, and publication |
 | Quotas | Tile and WFS byte/request limits, CIDR blocks, and bans |
@@ -163,6 +163,7 @@ readable at `GET /api/csdi/layers`, filtered by the stored
 | GET | `/api/mbtiles/tilejson/{dataset_id}` | TileJSON for a dataset |
 | GET | `/api/csdi/layers` | Active CSDI catalogue entries already stored in SQLite |
 | GET | `/api/geojson?file=...` | Publicly serve a safe stored GeoJSON file |
+| GET | `/api/wms` | WMS 1.1.1 / 1.3.0 GetCapabilities and GetMap for published raster layers |
 | GET | `/api/wmts` | WMTS capabilities or KVP GetTile |
 | GET | `/api/wmts/{layer}/{matrix}/{row}/{col}[.ext]` | WMTS REST tile; extension is optional |
 | GET/POST | `/api/wfs` | WFS capabilities, schema and feature requests |
@@ -177,10 +178,14 @@ preload is not a disk tile cache.
 
 ### QGIS WMTS
 
-In the admin Datasets tab, enable WMTS for each MBTiles dataset to publish.
+Uploading an MBTiles file publishes it to WMTS, WMS, and XYZ. Hide the dataset
+or turn publication off to remove it from those services.
 In QGIS, create a **WMS/WMTS** connection using
 `https://your-server/api/wmts?SERVICE=WMTS&REQUEST=GetCapabilities`, then
 connect and add a layer. The bare `/api/wmts` URL also works with QGIS.
+For WMS, use `https://your-server/api/wms?SERVICE=WMS&REQUEST=GetCapabilities`
+(1.3.0 `EPSG:4326` is latitude, longitude; `EPSG:3857` is metres).
+For XYZ, use `https://your-server/api/tiles/dataset/{id}/{z}/{x}/{y}.png`.
 Capabilities can be cached for up to five minutes after changing a dataset.
 QGIS's WMS/WMTS raster provider needs raster tiles; vector (PBF/MVT) tiles
 require a compatible vector-tile client and styling.

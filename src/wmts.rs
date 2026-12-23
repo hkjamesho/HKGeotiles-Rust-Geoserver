@@ -184,7 +184,8 @@ async fn capabilities(state: &AppState, headers: &HeaderMap) -> AppResult<String
         .call(|conn| {
             let mut stmt = conn.prepare_cached(
                 "SELECT id, name_en, name_zh, description FROM datasets
-                 WHERE wmts_enabled = 1 ORDER BY sort_order, name_en COLLATE NOCASE",
+                 WHERE wmts_enabled = 1 AND is_hidden = 0
+                 ORDER BY sort_order, name_en COLLATE NOCASE",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
@@ -217,6 +218,19 @@ async fn capabilities(state: &AppState, headers: &HeaderMap) -> AppResult<String
         });
     }
     Ok(build_capabilities(state, &base, &layers))
+}
+
+fn tile_matrices() -> String {
+    let mut xml = String::new();
+    for z in 0..=MAX_ZOOM {
+        let size = 1u64 << z;
+        let scale = SCALE_Z0 / size as f64;
+        let _ = writeln!(
+            xml,
+            "      <TileMatrix><ows:Identifier>{z}</ows:Identifier><ScaleDenominator>{scale}</ScaleDenominator><TopLeftCorner>-{ORIGIN} {ORIGIN}</TopLeftCorner><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>{size}</MatrixWidth><MatrixHeight>{size}</MatrixHeight></TileMatrix>"
+        );
+    }
+    xml
 }
 
 fn build_capabilities(state: &AppState, base: &str, layers: &[WmtsLayer]) -> String {
@@ -262,38 +276,41 @@ fn build_capabilities(state: &AppState, base: &str, layers: &[WmtsLayer]) -> Str
         let ext = extension_for_format(layer.format.as_deref());
         let [minx, miny, maxx, maxy] = layer.bounds;
         let id = xml_escape(&layer.id);
-        let _ = write!(
-            xml,
-            r#"    <Layer>
-      <ows:Title>{title}</ows:Title>
-      <ows:Abstract>{abstract_}</ows:Abstract>
-      <ows:WGS84BoundingBox>
-        <ows:LowerCorner>{minx} {miny}</ows:LowerCorner>
-        <ows:UpperCorner>{maxx} {maxy}</ows:UpperCorner>
-      </ows:WGS84BoundingBox>
-      <ows:Identifier>{id}</ows:Identifier>
-      <Style isDefault="true"><ows:Identifier>default</ows:Identifier></Style>
-      <Format>{mime}</Format>
-      <TileMatrixSetLink>
-        <TileMatrixSet>{TILE_MATRIX_SET}</TileMatrixSet>
-        <TileMatrixSetLimits>
-"#,
-            title = xml_escape(&layer.title),
-            abstract_ = xml_escape(&layer.abstract_),
-        );
+        let mut limits = String::new();
         for (z, min_col, max_col, min_row, max_row) in &layer.limits {
             let _ = writeln!(
-                xml,
+                limits,
                 "          <TileMatrixLimits><TileMatrix>{z}</TileMatrix><MinTileRow>{min_row}</MinTileRow><MaxTileRow>{max_row}</MaxTileRow><MinTileCol>{min_col}</MinTileCol><MaxTileCol>{max_col}</MaxTileCol></TileMatrixLimits>"
             );
         }
         let _ = write!(
             xml,
-            r#"        </TileMatrixSetLimits>
+            r#"    <Layer>
+      <ows:Title>{title}</ows:Title>
+      <ows:Abstract>{abstract_}</ows:Abstract>
+      <ows:Identifier>{id}</ows:Identifier>
+      <ows:WGS84BoundingBox>
+        <ows:LowerCorner>{minx} {miny}</ows:LowerCorner>
+        <ows:UpperCorner>{maxx} {maxy}</ows:UpperCorner>
+      </ows:WGS84BoundingBox>
+      <Style isDefault="true"><ows:Identifier>default</ows:Identifier></Style>
+      <Format>{mime}</Format>
+      <TileMatrixSetLink>
+        <TileMatrixSet>{TILE_MATRIX_SET}</TileMatrixSet>
+        <TileMatrixSetLimits>
+{limits}        </TileMatrixSetLimits>
+      </TileMatrixSetLink>
+      <TileMatrixSetLink>
+        <TileMatrixSet>EPSG:3857</TileMatrixSet>
+        <TileMatrixSetLimits>
+{limits}        </TileMatrixSetLimits>
       </TileMatrixSetLink>
       <ResourceURL format="{mime}" resourceType="tile" template="{base_x}/api/wmts/{id}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.{ext}"/>
     </Layer>
-"#
+"#,
+            title = xml_escape(&layer.title),
+            abstract_ = xml_escape(&layer.abstract_),
+            limits = limits,
         );
     }
     let _ = write!(
@@ -308,14 +325,21 @@ fn build_capabilities(state: &AppState, base: &str, layers: &[WmtsLayer]) -> Str
       <WellKnownScaleSet>urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible</WellKnownScaleSet>
 "#
     );
-    for z in 0..=MAX_ZOOM {
-        let size = 1u64 << z;
-        let scale = SCALE_Z0 / size as f64;
-        let _ = writeln!(
-            xml,
-            "      <TileMatrix><ows:Identifier>{z}</ows:Identifier><ScaleDenominator>{scale}</ScaleDenominator><TopLeftCorner>-{ORIGIN} {ORIGIN}</TopLeftCorner><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>{size}</MatrixWidth><MatrixHeight>{size}</MatrixHeight></TileMatrix>"
-        );
-    }
+    let matrices = tile_matrices();
+    xml.push_str(&matrices);
+    let _ = write!(
+        xml,
+        r#"    </TileMatrixSet>
+    <TileMatrixSet>
+      <ows:Identifier>EPSG:3857</ows:Identifier>
+      <ows:BoundingBox crs="urn:ogc:def:crs:EPSG::3857">
+        <ows:LowerCorner>-{ORIGIN} -{ORIGIN}</ows:LowerCorner>
+        <ows:UpperCorner>{ORIGIN} {ORIGIN}</ows:UpperCorner>
+      </ows:BoundingBox>
+      <ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS>
+"#
+    );
+    xml.push_str(&matrices);
     let _ = write!(
         xml,
         r#"    </TileMatrixSet>

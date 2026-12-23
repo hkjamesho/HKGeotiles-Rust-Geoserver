@@ -64,7 +64,7 @@
       </section>
       <section id="panel-datasets" class="panel" hidden>
         <div class="panel-heading"><div><h1>Datasets</h1><p>Review and edit the public dataset catalogue.</p></div><div class="toolbar"><button id="add-dataset" class="button">Add dataset</button><button class="button secondary" data-refresh>Refresh</button></div></div>
-        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Name and description</th><th>Source</th><th>Status</th><th>Hidden</th><th>Featured</th><th>Actions</th></tr></thead><tbody id="datasets-table"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Name and description</th><th>Source</th><th>Tiles</th><th>Status</th><th>Hidden</th><th>Featured</th><th>Actions</th></tr></thead><tbody id="datasets-table"></tbody></table></div>
       </section>
       <section id="panel-mbtiles" class="panel" hidden>
         <div class="panel-heading"><div><h1>MBTiles</h1><p>Manage stored segments and upload archives.</p></div><button class="button secondary" data-refresh>Refresh</button></div>
@@ -72,6 +72,7 @@
         <div class="table-wrap"><table><thead><tr><th>Dataset</th><th>Segments</th><th>Disk size</th><th>Zooms</th><th>Actions</th></tr></thead><tbody id="mbtiles-table"></tbody></table></div>
         <form id="upload-form" class="card upload-form">
           <h2>Upload MBTiles in chunks</h2>
+          <p>Assembling a file publishes it as WMTS, WMS, and XYZ. Hide the dataset or turn publication off to remove it from those services.</p>
           <div class="form-grid">
             <label>File<input id="upload-file" type="file" accept=".mbtiles" required></label>
             <label>Dataset ID<input id="dataset-id" required pattern="[A-Za-z0-9_.-]+" maxlength="128"></label>
@@ -170,7 +171,7 @@
       <div class="checkbox-row">
         <label class="toggle"><input name="isHidden" type="checkbox"> Hidden</label>
         <label class="toggle"><input name="isFeatured" type="checkbox"> Featured</label>
-        <label class="toggle"><input name="wmtsEnabled" type="checkbox"> WMTS enabled</label>
+        <label class="toggle"><input name="wmtsEnabled" type="checkbox"> Publish tiles (WMTS, WMS, XYZ)</label>
       </div>
       <div class="dialog-actions"><button id="dataset-edit-cancel" class="button secondary" type="button">Cancel</button><button class="button" type="submit">Save changes</button></div>
     </form>

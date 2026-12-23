@@ -37,11 +37,11 @@ async function json(path) {
 function setConnectionCards(datasets) {
   const first = datasets[0];
   const connections = [
-    ["WMTS capabilities", "OGC WMTS 1.0", `${base}/api/wmts?SERVICE=WMTS&REQUEST=GetCapabilities`],
+    ["WMTS capabilities", "QGIS / ArcGIS WMTS", `${base}/api/wmts?SERVICE=WMTS&REQUEST=GetCapabilities`],
+    ["WMS capabilities", "QGIS / ArcGIS WMS", `${base}/api/wms?SERVICE=WMS&REQUEST=GetCapabilities`],
     ["WFS capabilities", "OGC WFS 2.0", `${base}/api/wfs?SERVICE=WFS&REQUEST=GetCapabilities`],
+    ["XYZ template", "QGIS XYZ / {z}/{x}/{y}.png", first?.xyzUrlPng || `${base}/api/tiles/dataset/{datasetId}/{z}/{x}/{y}.png`],
     ["Dataset catalogue", "JSON", `${base}/api/datasets/available`],
-    ["WFS layer catalogue", "GeoJSON metadata", `${base}/api/wfs/layers`],
-    [first ? `${first.id} XYZ template` : "XYZ template", "XYZ", first?.xyzUrl || `${base}/api/tiles/dataset/{datasetId}/{z}/{x}/{y}`],
     [first ? `${first.id} TileJSON` : "TileJSON", "TileJSON 2.2", first?.tileJsonUrl || `${base}/api/mbtiles/tilejson/{datasetId}`],
   ];
   $("#connections").innerHTML = connections.map(([title, protocol, url]) => `
@@ -61,7 +61,11 @@ function renderDatasets(datasets) {
     return `<article class="dataset-row">
       <div class="dataset-title"><strong>${escapeHtml(dataset.nameEn || dataset.id)}</strong><code>${escapeHtml(dataset.id)}</code></div>
       <div class="dataset-meta"><span class="tag">${escapeHtml(dataset.format || "tiles")}</span><span class="tag">Z ${segments.length ? zoomMin : "-"}-${segments.length ? zoomMax : "-"}</span><span class="tag">${segments.length} segment${segments.length === 1 ? "" : "s"}</span></div>
-      <button class="icon-button" type="button" data-copy="${escapeHtml(dataset.xyzUrl || dataset.tileJsonUrl)}" title="Copy tile URL" aria-label="Copy ${escapeHtml(dataset.nameEn || dataset.id)} tile URL">&#10697;</button>
+      <div class="service-actions">
+        <button class="copy-button" type="button" data-copy="${escapeHtml(dataset.xyzUrlPng || dataset.xyzUrl || "")}">XYZ</button>
+        <button class="copy-button" type="button" data-copy="${escapeHtml(dataset.wmtsCapabilitiesUrl || "")}">WMTS</button>
+        <button class="copy-button" type="button" data-copy="${escapeHtml(dataset.wmsCapabilitiesUrl || "")}">WMS</button>
+      </div>
     </article>`;
   }).join("") : '<p class="empty-state">No public tile datasets are currently published.</p>';
 }

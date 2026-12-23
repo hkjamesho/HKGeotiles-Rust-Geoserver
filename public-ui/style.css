@@ -83,6 +83,7 @@ h2 { margin: 0; font-size: 23px; }
 
 .dataset-list { margin-top: 20px; border-top: 1px solid var(--line); }
 .dataset-row { display: grid; grid-template-columns: minmax(160px, 1.3fr) minmax(140px, .8fr) auto; align-items: center; gap: 18px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.service-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .dataset-row:last-child { border-bottom: 0; }
 .dataset-title strong { display: block; overflow-wrap: anywhere; font-size: 14px; }
 .dataset-title code, .file-row code { color: var(--muted); font-size: 11px; }

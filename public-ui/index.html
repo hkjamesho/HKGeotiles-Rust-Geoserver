@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <meta name="description" content="Live status and connection directory for HK GeoTiles map and feature services.">
   <title>HK GeoTiles Operations</title>
-  <link rel="stylesheet" href="/public/style.css?v=3">
+  <link rel="stylesheet" href="/public/style.css?v=4">
 </head>
 <body>
   <header class="site-header">
@@ -90,7 +90,7 @@
     <section class="connections-section">
       <div class="section-heading">
         <div><p class="eyebrow">Connect a GIS client</p><h2>Service endpoints</h2></div>
-        <p>Click an address to copy it. WMTS and WFS are compatible with standard OGC clients.</p>
+        <p>Click an address to copy it. Use these with QGIS, ArcGIS, or any client that speaks WMTS, WMS, XYZ, or WFS. Publishing an MBTiles dataset exposes the same layer on all three tile protocols.</p>
       </div>
       <div id="connections" class="connection-grid"></div>
     </section>
@@ -109,6 +109,6 @@
 
   <footer><span>HK GeoTiles OGC service</span><span id="footer-status">Monitoring live runtime status</span></footer>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/public/app.js?v=3" defer></script>
+  <script src="/public/app.js?v=4" defer></script>
 </body>
 </html>

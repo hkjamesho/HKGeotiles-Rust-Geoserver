@@ -392,6 +392,62 @@ async fn chunked_mbtiles_upload_is_validated_and_registered() {
     let (status, _) = call(
         &app,
         "GET",
+        "/api/tiles/dataset/test-map/0/0/0.png",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, available) = call(
+        &app,
+        "GET",
+        "/api/datasets/available",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{available}");
+    assert!(
+        available[0]["xyzUrlPng"]
+            .as_str()
+            .unwrap()
+            .ends_with("/api/tiles/dataset/test-map/{z}/{x}/{y}.png")
+    );
+    assert!(
+        available[0]["wmsCapabilitiesUrl"]
+            .as_str()
+            .unwrap()
+            .contains("/api/wms?SERVICE=WMS&REQUEST=GetCapabilities")
+    );
+    let (status, wms) = call(
+        &app,
+        "GET",
+        "/api/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{wms}");
+    let wms_xml = wms["body"].as_str().unwrap();
+    assert!(wms_xml.contains("<Name>test-map</Name>"));
+    assert!(wms_xml.contains("EPSG:3857"));
+    assert!(wms_xml.contains("EPSG:4326"));
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=test-map&CRS=EPSG:3857&BBOX=-20037508,20037508,20037508,-20037508&WIDTH=64&HEIGHT=64&FORMAT=image/png",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        "GET",
         "/api/wmts/test-map/0/0/0.png",
         None,
         Body::empty(),
@@ -434,6 +490,22 @@ async fn chunked_mbtiles_upload_is_validated_and_registered() {
             .as_str()
             .unwrap()
             .contains("<ows:Identifier>test-map</ows:Identifier>")
+    );
+    let (status, wms) = call(
+        &app,
+        "GET",
+        "/api/wms?SERVICE=WMS&REQUEST=GetCapabilities",
+        None,
+        Body::empty(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !wms["body"]
+            .as_str()
+            .unwrap()
+            .contains("<Name>test-map</Name>")
     );
     let (status, _) = call(
         &app,

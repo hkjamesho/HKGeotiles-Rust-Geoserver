@@ -28,7 +28,7 @@ use crate::{
     quota::{Decision, QuotaScope},
     state::AppState,
     util::now_ms,
-    wfs, wmts,
+    wfs, wms, wmts,
 };
 
 /// Assemble the full application router.
@@ -46,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/tiles/{filename}/{z}/{x}/{y}", get(tiles::file_tile))
         .route("/api/wmts", get(wmts::kvp))
+        .route("/api/wms", get(wms::handler))
         .route(
             "/api/wmts/{layer}/{matrix}/{row}/{col}",
             get(wmts::rest_tile),
